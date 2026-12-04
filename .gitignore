@@ -1,0 +1,12 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+build/
+**/build/
+.DS_Store
+node_modules/
+.wrangler/
+.env
+.env.*
+!.env.example
