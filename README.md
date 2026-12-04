@@ -1,1 +1,75 @@
-# ORBIT-VOICE
+# ORBIT VOICE
+
+独立 Android 中文 AI 朗读工具：粘贴文章、自动分段、调用 Fish Audio 生成 MP3、逐段播放并保存到手机。
+
+> 第一版状态：源码与 CI 正在建设。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+
+## 项目结构
+
+```text
+.
+├── app/
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       └── java/com/orbit/voice/MainActivity.kt
+├── backend/
+│   ├── src/index.js
+│   └── wrangler.jsonc
+├── .github/workflows/build-apk.yml
+├── settings.gradle.kts
+├── build.gradle.kts
+├── gradle.properties
+└── README.md
+```
+
+## Android APK 构建
+
+环境要求：JDK 17、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35。
+
+本地构建：
+
+```bash
+gradle assembleDebug
+```
+
+APK 输出：
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+GitHub Actions 支持手动触发（Actions → Build Android APK → Run workflow），以及 Android 工程相关文件推送到 main 时自动构建。成功后在对应 Run 的 Artifacts 下载 `ORBIT-VOICE-debug-apk`。
+
+## Worker 部署
+
+需要 Cloudflare 账号和 Wrangler。进入 `backend/` 后部署：
+
+```bash
+npx wrangler deploy
+```
+
+在 Cloudflare Worker 的 Secrets 中配置以下两个秘密，不要写入源码、提交到 Git 或打包进 APK：
+
+```bash
+npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put APP_ACCESS_PASSWORD
+```
+
+- `OPENROUTER_API_KEY`：OpenRouter API Key，由 Worker 服务端调用 OpenRouter。
+- `APP_ACCESS_PASSWORD`：客户端访问 Worker 的独立密码。它不是 OpenRouter API Key。
+
+客户端只配置 Worker HTTPS 地址和访问密码。Worker 提供：
+
+- `POST /api/auth`：JSON `{"password":"..."}`，验证工具访问密码。
+- `POST /api/tts`：请求头 `x-app-access-password`，JSON `{"text":"..." }`，返回 `audio/mpeg`。
+- 单段文本上限 4000 字符；客户端默认按约 1800 字符分段。
+
+模型：`fish-audio/s3-pro:free`。上游接口：`POST https://openrouter.ai/api/v1/audio/speech`，请求格式为 `{"model":"fish-audio/s3-pro:free","input":"...","response_format":"mp3"}`。
+
+## 安全与限制
+
+- APK 不包含 OpenRouter API Key；密钥只存在 Cloudflare Worker Secrets。
+- Worker 的 TTS 路由验证访问密码并限制单次文本长度。
+- 请使用 HTTPS Worker 地址。
+- 当前版本没有账号系统、云端历史记录、整篇音频合并或持久化限流。建议在 Cloudflare 层另行配置 Rate Limiting，以降低密码泄露后的滥用风险。
+- 免费模型的可用性、排队和限流由上游服务决定。
