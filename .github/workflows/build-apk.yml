@@ -1,0 +1,36 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Extract project source
+        run: |
+          if [ -f ORBIT-VOICE-ANDROID-source.zip ]; then
+            unzip -o ORBIT-VOICE-ANDROID-source.zip -d .
+          fi
+          test -f settings.gradle.kts
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build debug APK
+        run: gradle assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ORBIT-VOICE-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
