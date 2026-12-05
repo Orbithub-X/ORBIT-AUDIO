@@ -1,6 +1,7 @@
 package com.orbit.voice
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.io.IOException
@@ -35,7 +36,23 @@ class AudioRepository(
             totalSegments = totalSegments,
             completedSegments = 0
         )
-        dao.insertItem(item)
+        database.withTransaction {
+            dao.insertItem(item)
+            dao.insertSegments(
+                (1..totalSegments).map { index ->
+                    AudioSegmentEntity(
+                        id = "${item.id}-$index",
+                        audioItemId = item.id,
+                        segmentIndex = index,
+                        relativePath = fileStore.relativePathFor(item.id, index),
+                        status = AudioSegmentStatus.PENDING,
+                        fileSizeBytes = 0L,
+                        durationMs = null,
+                        createdAt = now
+                    )
+                }
+            )
+        }
         return item
     }
 
@@ -84,10 +101,16 @@ class AudioRepository(
     }
 
     suspend fun markGenerationFailed(audioItemId: String) {
+        dao.updatePendingSegmentStatuses(
+            audioItemId, AudioSegmentStatus.PENDING, AudioSegmentStatus.FAILED
+        )
         refreshItemCounts(audioItemId, null, interrupted = false)
     }
 
     suspend fun markGenerationInterrupted(audioItemId: String) {
+        dao.updatePendingSegmentStatuses(
+            audioItemId, AudioSegmentStatus.PENDING, AudioSegmentStatus.INTERRUPTED
+        )
         refreshItemCounts(audioItemId, null, interrupted = true)
     }
 
@@ -144,8 +167,12 @@ class AudioRepository(
                     } else if (current != recovered) {
                         dao.updateSegment(recovered)
                     }
-                } else if (current != null && current.status != AudioSegmentStatus.MISSING) {
+                } else if (current?.status == AudioSegmentStatus.COMPLETED) {
                     dao.updateSegment(current.copy(status = AudioSegmentStatus.MISSING))
+                } else if (current?.status == AudioSegmentStatus.PENDING &&
+                    item.status == AudioItemStatus.GENERATING
+                ) {
+                    dao.updateSegment(current.copy(status = AudioSegmentStatus.INTERRUPTED))
                 }
             }
 
