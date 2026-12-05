@@ -79,6 +79,32 @@ class AudioRepositoryInstrumentedTest {
         }
     }
 
+
+    @Test
+    fun roomAudioPersistenceDoesNotChangeP01EncryptedCredentials() = runBlocking {
+        val credentials = SecureCredentialStore(context)
+        val name = "audio-p0-1-compatibility.db"
+        context.deleteDatabase(name)
+        credentials.clear()
+        credentials.save("https://example.workers.dev", "p0-1-test-password")
+        val db = AudioDatabase.newDatabase(context, name)
+        val store = AudioFileStore(context)
+        val repository = AudioRepository(db, store)
+        try {
+            val item = repository.createItem("升级兼容性", 1)
+            repository.saveSegment(item.id, 1, validMp3())
+
+            val restored = credentials.load() as CredentialLoadResult.Restored
+            assertEquals("https://example.workers.dev", restored.serverUrl)
+            assertEquals("p0-1-test-password", restored.password)
+            repository.deleteItem(item.id)
+        } finally {
+            runCatching { credentials.clear() }
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
     private suspend fun withRepository(
         name: String,
         block: suspend (AudioDatabase, AudioFileStore, AudioRepository) -> Unit
