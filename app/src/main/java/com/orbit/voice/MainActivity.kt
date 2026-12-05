@@ -429,7 +429,10 @@ private fun OrbitVoiceApp() {
                                         Text(segmentLabel, style = MaterialTheme.typography.titleMedium)
                                         Text(
                                             when (segment.status) {
+                                                AudioSegmentStatus.PENDING -> "等待生成"
                                                 AudioSegmentStatus.COMPLETED -> "已保存 · ${formatBytes(segment.fileSizeBytes)}"
+                                                AudioSegmentStatus.FAILED -> "生成失败"
+                                                AudioSegmentStatus.INTERRUPTED -> "生成中断"
                                                 AudioSegmentStatus.MISSING -> "文件缺失，无法播放"
                                                 else -> "不可用"
                                             },
