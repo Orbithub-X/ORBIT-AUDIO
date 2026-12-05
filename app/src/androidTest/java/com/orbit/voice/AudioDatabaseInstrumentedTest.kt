@@ -37,6 +37,7 @@ class AudioDatabaseInstrumentedTest {
 
             val ordered = dao.getSegments(item.id)
             assertEquals(listOf(1, 2), ordered.map { it.segmentIndex })
+            assertTrue(runCatching { dao.insertSegment(segment(item.id, 1)) }.isFailure)
 
             dao.updateItem(item.copy(status = AudioItemStatus.COMPLETED, completedSegments = 2))
             assertEquals(AudioItemStatus.COMPLETED, dao.getItem(item.id)?.status)
@@ -88,6 +89,9 @@ class AudioDatabaseInstrumentedTest {
         legacy.execSQL(
             "INSERT INTO audio_items VALUES ('legacy-item','既有条目',10,20,'COMPLETED',1,1)"
         )
+        legacy.execSQL(
+            "INSERT INTO audio_segments VALUES ('legacy-item-1','legacy-item',1,'audio/legacy-item/segment_0001.mp3','COMPLETED',512,NULL,10)"
+        )
         legacy.version = 1
         legacy.close()
 
@@ -96,6 +100,8 @@ class AudioDatabaseInstrumentedTest {
             val preserved = runBlocking { db.audioDao().getItem("legacy-item") }
             assertNotNull(preserved)
             assertEquals("既有条目", preserved?.title)
+            assertEquals("audio/legacy-item/segment_0001.mp3",
+                runBlocking { db.audioDao().getSegments("legacy-item") }.single().relativePath)
             assertEquals(2, db.openHelper.readableDatabase.version)
             val cursor = db.openHelper.readableDatabase.rawQuery(
                 "PRAGMA index_list('audio_items')", null
