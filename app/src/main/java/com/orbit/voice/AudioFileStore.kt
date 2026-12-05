@@ -23,16 +23,14 @@ data class StoredAudioFile(
  */
 class AudioFileStore(context: Context) {
     private val appFilesDir = context.applicationContext.filesDir.canonicalFile
-    private val audioRoot = File(appFilesDir, "audio").canonicalFile
+    private val audioRootPath = File(appFilesDir, "audio").absoluteFile
+    private val audioRoot = audioRootPath.canonicalFile
     private val writeLock = Any()
 
-    init {
-        // Do not create storage during app startup. Disk-full or directory errors
-        // are reported by writeSegment(), where the generation UI can show them.
-        if (audioRoot.exists() && !audioRoot.isDirectory) {
-            throw IOException("应用音频路径不是目录")
+    private fun ensureAudioRootSafe() {
+        if (audioRoot.path != audioRootPath.path || audioRoot.parentFile != appFilesDir) {
+            throw IOException("应用音频目录路径无效或越界")
         }
-        requireInsideAudioRoot(audioRoot, allowRoot = true)
     }
 
     fun relativePathFor(contentId: String, segmentIndex: Int): String {
@@ -43,6 +41,7 @@ class AudioFileStore(context: Context) {
     }
 
     fun resolveRelativePath(relativePath: String): File {
+        ensureAudioRootSafe()
         val parts = relativePath.split('/')
         require(parts.size == 3 && parts[0] == "audio") { "无效的音频相对路径" }
         validateContentId(parts[1])
@@ -105,6 +104,7 @@ class AudioFileStore(context: Context) {
         }
 
     fun deleteContent(contentId: String): Boolean = synchronized(writeLock) {
+        ensureAudioRootSafe()
         validateContentId(contentId)
         val directory = File(audioRoot, contentId).canonicalFile
         requireInsideAudioRoot(directory)
@@ -115,6 +115,7 @@ class AudioFileStore(context: Context) {
     }
 
     fun cleanupTemporaryFiles(): Int = synchronized(writeLock) {
+        ensureAudioRootSafe()
         if (!audioRoot.exists()) return@synchronized 0
         var removed = 0
         audioRoot.walkTopDown()
