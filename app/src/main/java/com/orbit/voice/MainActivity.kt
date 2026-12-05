@@ -499,10 +499,14 @@ private fun OrbitVoiceApp() {
             title = { Text("删除这篇音频？") },
             text = { Text("「${deleteTarget?.title}」及其全部 MP3 分段将从本机删除。此操作不可撤销。") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !busy, onClick = {
                     val target = deleteTarget ?: return@TextButton
                     scope.launch {
                         try {
+                            if (selectedItemId == target.id) {
+                                player?.release()
+                                player = null
+                            }
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
                             if (selectedItemId == target.id) {
                                 selectedItemId = null
