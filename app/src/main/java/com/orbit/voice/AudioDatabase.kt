@@ -33,6 +33,12 @@ interface AudioDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSegment(segment: AudioSegmentEntity)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSegments(segments: List<AudioSegmentEntity>)
+
+    @Query("UPDATE audio_segments SET status = :newStatus WHERE audioItemId = :audioItemId AND status = :pendingStatus")
+    suspend fun updatePendingSegmentStatuses(audioItemId: String, pendingStatus: String, newStatus: String)
+
     @Update
     suspend fun updateSegment(segment: AudioSegmentEntity)
 
