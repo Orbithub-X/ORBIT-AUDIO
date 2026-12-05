@@ -59,6 +59,25 @@ class AudioFileStoreInstrumentedTest {
         store.deleteContent("second-content")
     }
 
+
+    @Test
+    fun directoryWriteFailureDoesNotLeavePartialAudio() {
+        val root = java.io.File(context.filesDir, "audio")
+        assertTrue(root.exists() || root.mkdirs())
+        val blocker = java.io.File(root, "write-failure")
+        blocker.writeText("not a directory")
+        val store = AudioFileStore(context)
+        try {
+            store.writeSegment("write-failure", 1, validMp3())
+            fail("A file used as the content directory must fail")
+        } catch (_: java.io.IOException) {
+            // Expected; the failed write must not leave a partial file.
+        }
+        assertTrue(blocker.isFile)
+        assertTrue(blocker.listFiles().isNullOrEmpty())
+        blocker.delete()
+    }
+
     private fun validMp3(): ByteArray = byteArrayOf(
         0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64
     ) + ByteArray(512) { it.toByte() }
