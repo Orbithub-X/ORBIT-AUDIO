@@ -37,7 +37,7 @@ class AudioDatabaseInstrumentedTest {
 
             val ordered = dao.getSegments(item.id)
             assertEquals(listOf(1, 2), ordered.map { it.segmentIndex })
-            assertTrue(runCatching { dao.insertSegment(segment(item.id, 1)) }.isFailure)
+            assertTrue(runCatching { dao.insertSegment(segment(item.id, 1).copy(id = "${item.id}-duplicate-1")) }.isFailure)
 
             dao.updateItem(item.copy(status = AudioItemStatus.COMPLETED, completedSegments = 2))
             assertEquals(AudioItemStatus.COMPLETED, dao.getItem(item.id)?.status)
