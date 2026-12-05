@@ -98,27 +98,25 @@ class AudioFileStore(context: Context) {
             }
         }
 
-    fun deleteContent(contentId: String): Boolean {
+    fun deleteContent(contentId: String): Boolean = synchronized(writeLock) {
         validateContentId(contentId)
         val directory = File(audioRoot, contentId).canonicalFile
         requireInsideAudioRoot(directory)
         require(directory.parentFile == audioRoot) { "删除路径不属于该音频内容" }
-        if (!directory.exists()) return true
+        if (!directory.exists()) return@synchronized true
         if (!directory.isDirectory) throw IOException("音频内容路径不是目录")
-        return directory.deleteRecursively()
+        directory.deleteRecursively()
     }
 
-    fun cleanupTemporaryFiles(): Int {
-        synchronized(writeLock) {
-            if (!audioRoot.exists()) return@synchronized 0
-            var removed = 0
-            audioRoot.walkTopDown()
-                .filter { it.isFile && it.name.endsWith(".part") }
-                .forEach { file ->
-                    if (file.delete()) removed++
-                }
-            removed
-        }
+    fun cleanupTemporaryFiles(): Int = synchronized(writeLock) {
+        if (!audioRoot.exists()) return@synchronized 0
+        var removed = 0
+        audioRoot.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".part") }
+            .forEach { file ->
+                if (file.delete()) removed++
+            }
+        removed
     }
 
     fun isValidMp3(file: File): Boolean {
