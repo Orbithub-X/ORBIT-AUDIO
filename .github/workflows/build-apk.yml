@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build ORBIT VOICE APK and run tests
 
 on:
   workflow_dispatch:
@@ -12,6 +12,7 @@ on:
     branches:
       - main
       - feature/p0-1-secure-credentials
+      - feature/p0-2-audio-persistence
     paths:
       - "app/**"
       - "*.gradle.kts"
@@ -48,6 +49,10 @@ jobs:
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/java/com/orbit/voice/MainActivity.kt
           test -f app/src/main/java/com/orbit/voice/SecureCredentialStore.kt
+          test -f app/src/main/java/com/orbit/voice/AudioEntities.kt
+          test -f app/src/main/java/com/orbit/voice/AudioDatabase.kt
+          test -f app/src/main/java/com/orbit/voice/AudioFileStore.kt
+          test -f app/src/main/java/com/orbit/voice/AudioRepository.kt
 
       - name: Run JVM unit tests
         run: gradle --no-daemon testDebugUnitTest
@@ -61,13 +66,22 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ORBIT-VOICE-p0-1-debug-apk
+          name: ORBIT-VOICE-p0-2-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: ORBIT-VOICE-p0-2-room-schema
+          path: app/schemas/
+          if-no-files-found: error
+          retention-days: 14
+
   instrumentation:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_android_instrumentation }}
+    needs: build
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_android_instrumentation) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/p0-2-audio-persistence') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
