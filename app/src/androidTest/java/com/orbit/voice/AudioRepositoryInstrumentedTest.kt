@@ -1,0 +1,94 @@
+package com.orbit.voice
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class AudioRepositoryInstrumentedTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun successfulSegmentRemainsWhenLaterGenerationFails() = runBlocking {
+        withRepository("audio-repository-partial.db") { db, store, repository ->
+            val item = repository.createItem("三段中文内容", 3)
+            val first = repository.saveSegment(item.id, 1, validMp3())
+            repository.markGenerationFailed(item.id)
+
+            assertTrue(store.resolveRelativePath(first.relativePath).exists())
+            val refreshed = repository.getItem(item.id)
+            assertEquals(AudioItemStatus.PARTIAL, refreshed?.status)
+            assertEquals(1, refreshed?.completedSegments)
+            assertEquals(1, repository.getSegments(item.id).size)
+        }
+    }
+
+    @Test
+    fun reconcileRecoversFileWrittenBeforeDatabaseInsert() = runBlocking {
+        withRepository("audio-repository-recovery.db") { _, store, repository ->
+            val item = repository.createItem("崩溃恢复", 2)
+            store.writeSegment(item.id, 1, validMp3())
+
+            repository.reconcile()
+            val recovered = repository.getSegments(item.id)
+            assertEquals(1, recovered.size)
+            assertEquals(1, recovered.first().segmentIndex)
+            assertEquals(AudioItemStatus.PARTIAL, repository.getItem(item.id)?.status)
+        }
+    }
+
+    @Test
+    fun reconcileMarksMissingFilesWithoutCrashing() = runBlocking {
+        withRepository("audio-repository-missing.db") { _, store, repository ->
+            val item = repository.createItem("丢失文件", 1)
+            val segment = repository.saveSegment(item.id, 1, validMp3())
+            store.resolveRelativePath(segment.relativePath).delete()
+
+            repository.reconcile()
+            val missing = repository.getSegments(item.id).first()
+            assertEquals(AudioSegmentStatus.MISSING, missing.status)
+            assertNotNull(repository.getItem(item.id))
+        }
+    }
+
+    @Test
+    fun deletingAudioIsSafeAndRemovesFilesAndRows() = runBlocking {
+        withRepository("audio-repository-delete.db") { _, store, repository ->
+            val item = repository.createItem("删除测试", 1)
+            repository.saveSegment(item.id, 1, validMp3())
+            val file = store.resolveRelativePath(repository.getSegments(item.id).first().relativePath)
+            assertTrue(file.exists())
+
+            repository.deleteItem(item.id)
+            assertTrue(!file.exists())
+            assertTrue(repository.getSegments(item.id).isEmpty())
+            assertEquals(null, repository.getItem(item.id))
+        }
+    }
+
+    private suspend fun withRepository(
+        name: String,
+        block: suspend (AudioDatabase, AudioFileStore, AudioRepository) -> Unit
+    ) {
+        context.deleteDatabase(name)
+        val db = AudioDatabase.newDatabase(context, name)
+        val store = AudioFileStore(context)
+        val repository = AudioRepository(db, store)
+        try {
+            block(db, store, repository)
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun validMp3(): ByteArray = byteArrayOf(
+        0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64
+    ) + ByteArray(512) { (it % 251).toByte() }
+}
