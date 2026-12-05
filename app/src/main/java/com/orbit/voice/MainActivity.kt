@@ -10,14 +10,17 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +42,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class AudioPart(val index: Int, val text: String, val file: File)
+
 private val http = OkHttpClient.Builder()
     .connectTimeout(30, TimeUnit.SECONDS)
     .readTimeout(180, TimeUnit.SECONDS)
@@ -49,11 +53,15 @@ private val http = OkHttpClient.Builder()
 private fun OrbitVoiceApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
+    val credentialStore = remember(context) { SecureCredentialStore(context) }
+
     var serverUrl by remember { mutableStateOf(prefs.getString("server", "") ?: "") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
     var chunkSize by remember { mutableStateOf("1800") }
-    var status by remember { mutableStateOf("请先配置 Worker 地址和访问密码") }
+    var status by remember { mutableStateOf("正在读取本地配置…") }
     var busy by remember { mutableStateOf(false) }
     var authenticated by remember { mutableStateOf(false) }
     var parts by remember { mutableStateOf(listOf<AudioPart>()) }
@@ -62,6 +70,57 @@ private fun OrbitVoiceApp() {
     var progress by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
+    // Restore credentials and validate asynchronously; transient failures never erase them.
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { credentialStore.load() }
+                .getOrElse { CredentialLoadResult.Unreadable(prefs.getString("server", "").orEmpty()) }
+        }
+        when (loaded) {
+            is CredentialLoadResult.Restored -> {
+                serverUrl = loaded.serverUrl
+                password = loaded.password
+                status = "正在验证已保存的配置…"
+                when (val result = withContext(Dispatchers.IO) {
+                    runCatching { authenticate(serverUrl, password) }.getOrElse { AuthResult.NetworkError }
+                }) {
+                    AuthResult.Authenticated -> {
+                        authenticated = true
+                        status = "已恢复配置，服务端连接成功"
+                    }
+                    AuthResult.Unauthorized -> {
+                        authenticated = false
+                        status = "保存的访问密码已失效，请更新密码"
+                    }
+                    is AuthResult.ServerError -> {
+                        authenticated = false
+                        status = "服务器暂时异常（HTTP ${result.statusCode}），已保留保存的密码"
+                    }
+                    is AuthResult.HttpError -> {
+                        authenticated = false
+                        status = "服务端返回 HTTP ${result.statusCode}，已保留保存的密码"
+                    }
+                    AuthResult.NetworkError -> {
+                        authenticated = false
+                        status = "暂时无法连接服务器，已保留保存的配置；联网后可重新验证"
+                    }
+                }
+            }
+            is CredentialLoadResult.Missing -> {
+                serverUrl = loaded.serverUrl
+                status = if (loaded.serverUrl.isBlank()) {
+                    "请配置 Worker 地址和访问密码"
+                } else {
+                    "已恢复服务器地址，请输入访问密码并验证"
+                }
+            }
+            is CredentialLoadResult.Unreadable -> {
+                serverUrl = loaded.serverUrl
+                status = "本地保存的密码无法解密，可能因密钥丢失或数据损坏；请重新输入密码"
+            }
+        }
+    }
+
     MaterialTheme {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -69,32 +128,129 @@ private fun OrbitVoiceApp() {
         ) {
             Text("ORBIT VOICE", style = MaterialTheme.typography.headlineMedium)
             Text("中文 AI 朗读 · 分段生成 MP3")
+
             OutlinedTextField(
-                value = serverUrl, onValueChange = { serverUrl = it.trim(); authenticated = false },
-                label = { Text("Cloudflare Worker 地址") }, placeholder = { Text("https://your-worker.workers.dev") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true
+                value = serverUrl,
+                onValueChange = { serverUrl = it.trim(); authenticated = false },
+                label = { Text("Cloudflare Worker 地址") },
+                placeholder = { Text("https://your-worker.workers.dev") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
             )
+
             OutlinedTextField(
-                value = password, onValueChange = { password = it; authenticated = false },
-                label = { Text("工具访问密码") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                value = password,
+                onValueChange = { password = it; authenticated = false },
+                label = { Text("工具访问密码") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                        )
+                    }
+                }
             )
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = {
+                    val normalizedUrl = runCatching { normalizeBase(serverUrl) }.getOrElse {
+                        status = "服务器地址无效：必须使用 HTTPS 地址"
+                        return@Button
+                    }
+                    if (password.isEmpty()) {
+                        status = "请输入工具访问密码"
+                        return@Button
+                    }
+
                     scope.launch {
                         status = "正在验证服务端…"
-                        try {
-                            val ok = withContext(Dispatchers.IO) { authenticate(serverUrl, password) }
-                            authenticated = ok
-                            if (ok) {
-                                prefs.edit().putString("server", serverUrl.trimEnd('/')).apply()
-                                status = "服务端验证成功，可以开始生成"
-                            } else status = "验证失败：请检查地址和访问密码"
-                        } catch (e: Exception) { status = "连接失败：${e.message}" }
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { authenticate(normalizedUrl, password) }
+                                .getOrElse { AuthResult.NetworkError }
+                        }
+                        when (result) {
+                            AuthResult.Authenticated -> {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        credentialStore.save(normalizedUrl, password)
+                                    }
+                                    serverUrl = normalizedUrl
+                                    authenticated = true
+                                    status = "服务端连接成功，安全配置已保存"
+                                } catch (_: Exception) {
+                                    // Authentication still works for this session even if local storage fails.
+                                    authenticated = true
+                                    status = "服务端验证成功，但本地安全保存失败；本次可用，重启后需重新配置"
+                                }
+                            }
+                            AuthResult.Unauthorized -> {
+                                authenticated = false
+                                status = "验证失败：访问密码错误或已失效。原有已保存配置未被覆盖"
+                            }
+                            is AuthResult.ServerError -> {
+                                authenticated = false
+                                status = "服务器暂时异常（HTTP ${result.statusCode}），请稍后重试；未修改已保存配置"
+                            }
+                            is AuthResult.HttpError -> {
+                                authenticated = false
+                                status = "验证请求失败（HTTP ${result.statusCode}），请检查 Worker 地址；未修改已保存配置"
+                            }
+                            AuthResult.NetworkError -> {
+                                authenticated = false
+                                status = "网络连接失败，请检查网络后重试；未修改已保存配置"
+                            }
+                        }
                     }
-                }) { Text("验证并保存地址") }
-                Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp))
+                }) { Text("验证并保存配置") }
+
+                Text(
+                    if (authenticated) "已验证" else "未验证",
+                    modifier = Modifier.padding(top = 12.dp)
+                )
             }
+
+            TextButton(
+                onClick = { showClearConfirmation = true },
+                enabled = !busy
+            ) {
+                Text("清除已保存配置")
+            }
+
+            if (showClearConfirmation) {
+                AlertDialog(
+                    onDismissRequest = { showClearConfirmation = false },
+                    title = { Text("清除本地配置？") },
+                    text = { Text("这将同时删除已保存的 Worker 地址、加密访问密码及对应的 Android Keystore 密钥。此操作不可撤销。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { credentialStore.clear() }
+                                    serverUrl = ""
+                                    password = ""
+                                    passwordVisible = false
+                                    authenticated = false
+                                    showClearConfirmation = false
+                                    status = "本地配置已清除，请重新输入服务器地址和访问密码"
+                                } catch (_: Exception) {
+                                    showClearConfirmation = false
+                                    status = "清除配置未能完全完成，请重试"
+                                }
+                            }
+                        }) { Text("确认清除") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearConfirmation = false }) { Text("取消") }
+                    }
+                )
+            }
+
             Divider()
+
             OutlinedTextField(
                 value = article, onValueChange = { article = it },
                 label = { Text("粘贴需要朗读的文章") },
@@ -184,17 +340,20 @@ private fun OrbitVoiceApp() {
             Text("提示：免费模型可能限流或暂时不可用；生成失败不会删除此前成功的音频。")
         }
     }
+
     DisposableEffect(Unit) {
         onDispose { player?.release(); player = null; currentJob?.cancel() }
     }
 }
 
-private fun authenticate(base: String, password: String): Boolean {
+private fun authenticate(base: String, password: String): AuthResult {
     val url = normalizeBase(base) + "/api/auth"
     val body = JSONObject().put("password", password).toString()
         .toRequestBody("application/json; charset=utf-8".toMediaType())
     val request = Request.Builder().url(url).post(body).build()
-    http.newCall(request).execute().use { response -> return response.isSuccessful }
+    http.newCall(request).execute().use { response ->
+        return classifyAuthStatus(response.code)
+    }
 }
 
 private fun requestTts(base: String, password: String, text: String): ByteArray {
@@ -227,7 +386,7 @@ private fun splitText(source: String, maxChars: Int): List<String> {
             result += remaining.trim()
             break
         }
-        var cut = remaining.lastIndexOf('\n', maxChars).takeIf { it > maxChars / 2 }
+        val cut = remaining.lastIndexOf('\n', maxChars).takeIf { it > maxChars / 2 }
             ?: remaining.lastIndexOf('。', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
             ?: remaining.lastIndexOf('！', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
             ?: remaining.lastIndexOf('？', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
