@@ -147,7 +147,7 @@ internal object AesGcmCrypto {
     }
 }
 
-internal sealed interface CredentialLoadResult {
+sealed interface CredentialLoadResult {
     data class Restored(val serverUrl: String, val password: String) : CredentialLoadResult
     data class Missing(val serverUrl: String) : CredentialLoadResult
     data class Unreadable(val serverUrl: String) : CredentialLoadResult
