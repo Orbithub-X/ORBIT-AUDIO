@@ -1,0 +1,65 @@
+package com.orbit.voice
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class AudioFileStoreInstrumentedTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun writesAndReadsFromPersistentFilesDirectory() {
+        val store = AudioFileStore(context)
+        val bytes = validMp3()
+        val saved = store.writeSegment("file-test", 1, bytes)
+
+        assertTrue(saved.file.canonicalPath.startsWith(context.filesDir.canonicalPath))
+        assertFalse(saved.file.canonicalPath.startsWith(context.cacheDir.canonicalPath))
+        assertArrayEquals(bytes, saved.file.readBytes())
+        assertTrue(saved.relativePath.startsWith("audio/file-test/"))
+        store.deleteContent("file-test")
+    }
+
+    @Test
+    fun rejectsJsonPayloadAndCleansFailedTemporaryWrite() {
+        val store = AudioFileStore(context)
+        try {
+            store.writeSegment("json-test", 1, """{"error":"unauthorized"}""".toByteArray())
+            fail("JSON must not be saved as MP3")
+        } catch (_: java.io.IOException) {
+            // Expected: reject before creating the destination.
+        }
+        val folder = java.io.File(context.filesDir, "audio/json-test")
+        assertFalse(folder.exists())
+        store.cleanupTemporaryFiles()
+    }
+
+    @Test
+    fun rejectsTraversalAndDeletingOneContentDoesNotTouchAnother() {
+        val store = AudioFileStore(context)
+        try {
+            store.resolveRelativePath("audio/../../shared/important.mp3")
+            fail("Traversal path should be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
+        }
+
+        val first = store.writeSegment("first-content", 1, validMp3())
+        val second = store.writeSegment("second-content", 1, validMp3())
+        assertTrue(store.deleteContent("first-content"))
+        assertFalse(first.file.exists())
+        assertTrue(second.file.exists())
+        store.deleteContent("second-content")
+    }
+
+    private fun validMp3(): ByteArray = byteArrayOf(
+        0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64
+    ) + ByteArray(512) { it.toByte() }
+}
