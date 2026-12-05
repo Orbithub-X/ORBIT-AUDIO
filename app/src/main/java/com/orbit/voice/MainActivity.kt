@@ -273,6 +273,7 @@ private fun OrbitVoiceApp() {
                     currentJob = scope.launch {
                         try {
                             chunks.forEachIndexed { index, text ->
+                                if (!busy) return@forEachIndexed
                                 status = "正在生成第 ${index + 1}/${chunks.size} 段…"
                                 val bytes = withContext(Dispatchers.IO) { requestTts(serverUrl, password, text) }
                                 val file = File(context.cacheDir, "orbit_voice_${System.currentTimeMillis()}_${index + 1}.mp3")
