@@ -1,0 +1,128 @@
+package com.orbit.voice
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class AudioDatabaseInstrumentedTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun insertsQueriesOrdersUpdatesAndCascadesSegments() = runBlocking {
+        val name = "audio-crud-test.db"
+        context.deleteDatabase(name)
+        val db = AudioDatabase.newDatabase(context, name)
+        try {
+            val dao = db.audioDao()
+            val item = AudioItemEntity(
+                id = "item-crud", title = "测试内容", createdAt = 1L, updatedAt = 1L,
+                status = AudioItemStatus.GENERATING, totalSegments = 2, completedSegments = 0
+            )
+            dao.insertItem(item)
+            dao.insertSegment(segment(item.id, 2))
+            dao.insertSegment(segment(item.id, 1))
+
+            val items = dao.getAllItems()
+            assertEquals(1, items.size)
+            assertEquals(item.id, items.first().id)
+
+            val ordered = dao.getSegments(item.id)
+            assertEquals(listOf(1, 2), ordered.map { it.segmentIndex })
+
+            dao.updateItem(item.copy(status = AudioItemStatus.COMPLETED, completedSegments = 2))
+            assertEquals(AudioItemStatus.COMPLETED, dao.getItem(item.id)?.status)
+
+            dao.deleteItemById(item.id)
+            assertTrue(dao.getSegments(item.id).isEmpty())
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun migrationFromVersionOnePreservesExistingAudioRows() {
+        val name = "audio-migration-test.db"
+        context.deleteDatabase(name)
+        val file = context.getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(file, null)
+        legacy.execSQL(
+            """CREATE TABLE audio_items (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                totalSegments INTEGER NOT NULL,
+                completedSegments INTEGER NOT NULL
+            )"""
+        )
+        legacy.execSQL(
+            """CREATE TABLE audio_segments (
+                id TEXT NOT NULL PRIMARY KEY,
+                audioItemId TEXT NOT NULL,
+                segmentIndex INTEGER NOT NULL,
+                relativePath TEXT NOT NULL,
+                status TEXT NOT NULL,
+                fileSizeBytes INTEGER NOT NULL,
+                durationMs INTEGER,
+                createdAt INTEGER NOT NULL,
+                FOREIGN KEY(audioItemId) REFERENCES audio_items(id)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )"""
+        )
+        legacy.execSQL("CREATE INDEX index_audio_segments_audioItemId ON audio_segments(audioItemId)")
+        legacy.execSQL(
+            "CREATE UNIQUE INDEX index_audio_segments_audioItemId_segmentIndex ON audio_segments(audioItemId, segmentIndex)"
+        )
+        legacy.execSQL(
+            "INSERT INTO audio_items VALUES ('legacy-item','既有条目',10,20,'COMPLETED',1,1)"
+        )
+        legacy.version = 1
+        legacy.close()
+
+        val db = AudioDatabase.newDatabase(context, name)
+        try {
+            val preserved = runBlocking { db.audioDao().getItem("legacy-item") }
+            assertNotNull(preserved)
+            assertEquals("既有条目", preserved?.title)
+            assertEquals(2, db.openHelper.readableDatabase.version)
+            val cursor = db.openHelper.readableDatabase.rawQuery(
+                "PRAGMA index_list('audio_items')", null
+            )
+            var foundUpdatedIndex = false
+            cursor.use {
+                while (it.moveToNext()) {
+                    if (it.getString(it.getColumnIndexOrThrow("name")) == "index_audio_items_updatedAt") {
+                        foundUpdatedIndex = true
+                    }
+                }
+            }
+            assertTrue(foundUpdatedIndex)
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun segment(itemId: String, index: Int) = AudioSegmentEntity(
+        id = "$itemId-$index",
+        audioItemId = itemId,
+        segmentIndex = index,
+        relativePath = "audio/$itemId/segment_%04d.mp3".format(index),
+        status = AudioSegmentStatus.COMPLETED,
+        fileSizeBytes = 128,
+        durationMs = null,
+        createdAt = index.toLong()
+    )
+}
