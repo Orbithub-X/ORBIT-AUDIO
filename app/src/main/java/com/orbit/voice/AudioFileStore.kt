@@ -109,14 +109,16 @@ class AudioFileStore(context: Context) {
     }
 
     fun cleanupTemporaryFiles(): Int {
-        if (!audioRoot.exists()) return 0
-        var removed = 0
-        audioRoot.walkTopDown()
-            .filter { it.isFile && it.name.endsWith(".part") }
-            .forEach { file ->
-                if (file.delete()) removed++
-            }
-        return removed
+        synchronized(writeLock) {
+            if (!audioRoot.exists()) return@synchronized 0
+            var removed = 0
+            audioRoot.walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".part") }
+                .forEach { file ->
+                    if (file.delete()) removed++
+                }
+            removed
+        }
     }
 
     fun isValidMp3(file: File): Boolean {
