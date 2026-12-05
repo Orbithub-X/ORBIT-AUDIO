@@ -25,7 +25,12 @@ class AudioRepositoryInstrumentedTest {
             val refreshed = repository.getItem(item.id)
             assertEquals(AudioItemStatus.PARTIAL, refreshed?.status)
             assertEquals(1, refreshed?.completedSegments)
-            assertEquals(1, repository.getSegments(item.id).size)
+            val segments = repository.getSegments(item.id)
+            assertEquals(3, segments.size)
+            assertEquals(
+                listOf(AudioSegmentStatus.COMPLETED, AudioSegmentStatus.FAILED, AudioSegmentStatus.FAILED),
+                segments.map { it.status }
+            )
         }
     }
 
@@ -37,8 +42,10 @@ class AudioRepositoryInstrumentedTest {
 
             repository.reconcile()
             val recovered = repository.getSegments(item.id)
-            assertEquals(1, recovered.size)
+            assertEquals(2, recovered.size)
             assertEquals(1, recovered.first().segmentIndex)
+            assertEquals(AudioSegmentStatus.COMPLETED, recovered.first().status)
+            assertEquals(AudioSegmentStatus.INTERRUPTED, recovered.last().status)
             assertEquals(AudioItemStatus.PARTIAL, repository.getItem(item.id)?.status)
         }
     }
@@ -83,6 +90,9 @@ class AudioRepositoryInstrumentedTest {
         try {
             block(db, store, repository)
         } finally {
+            runCatching {
+                db.audioDao().getAllItems().forEach { store.deleteContent(it.id) }
+            }
             db.close()
             context.deleteDatabase(name)
         }
