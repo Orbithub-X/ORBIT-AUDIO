@@ -24,7 +24,10 @@ object AudioItemStatus {
 }
 
 object AudioSegmentStatus {
+    const val PENDING = "PENDING"
     const val COMPLETED = "COMPLETED"
+    const val FAILED = "FAILED"
+    const val INTERRUPTED = "INTERRUPTED"
     const val MISSING = "MISSING"
 }
 
