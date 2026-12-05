@@ -195,13 +195,15 @@ class AudioRepository(
                 item.status == AudioItemStatus.PARTIAL && completed == 0 -> AudioItemStatus.FAILED
                 else -> item.status
             }
-            dao.updateItem(
-                item.copy(
-                    status = nextStatus,
-                    completedSegments = completed,
-                    updatedAt = System.currentTimeMillis()
+            if (nextStatus != item.status || completed != item.completedSegments) {
+                dao.updateItem(
+                    item.copy(
+                        status = nextStatus,
+                        completedSegments = completed,
+                        updatedAt = System.currentTimeMillis()
+                    )
                 )
-            )
+            }
         }
     }
 
