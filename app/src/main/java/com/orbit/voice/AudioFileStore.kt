@@ -27,10 +27,11 @@ class AudioFileStore(context: Context) {
     private val writeLock = Any()
 
     init {
-        if (!audioRoot.exists() && !audioRoot.mkdirs()) {
-            throw IOException("无法创建应用音频目录")
+        // Do not create storage during app startup. Disk-full or directory errors
+        // are reported by writeSegment(), where the generation UI can show them.
+        if (audioRoot.exists() && !audioRoot.isDirectory) {
+            throw IOException("应用音频路径不是目录")
         }
-        if (!audioRoot.isDirectory) throw IOException("应用音频路径不是目录")
         requireInsideAudioRoot(audioRoot, allowRoot = true)
     }
 
@@ -59,10 +60,15 @@ class AudioFileStore(context: Context) {
             if (!isValidMp3(bytes)) throw IOException("服务端响应不是有效 MP3 音频")
             val relativePath = relativePathFor(contentId, segmentIndex)
             val finalFile = resolveRelativePath(relativePath)
+            if (!audioRoot.exists() && !audioRoot.mkdirs()) {
+                throw IOException("无法创建应用音频目录，可能是存储空间不足")
+            }
+            if (!audioRoot.isDirectory) throw IOException("应用音频路径不是目录")
             val directory = finalFile.parentFile ?: throw IOException("音频目录无效")
             if (!directory.exists() && !directory.mkdirs()) {
                 throw IOException("无法创建音频内容目录，可能是存储空间不足")
             }
+            if (!directory.isDirectory) throw IOException("音频内容路径不是目录")
             requireInsideAudioRoot(directory)
             if (finalFile.exists()) throw FileAlreadyExistsException(finalFile.path)
 
