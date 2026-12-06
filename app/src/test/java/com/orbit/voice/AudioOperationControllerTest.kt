@@ -2,7 +2,6 @@ package com.orbit.voice
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -13,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AudioOperationControllerTest {
     @Test
     fun cancellationKeepsBusyUntilNonCancellableCleanupFinishes() = runTest {
@@ -37,7 +37,7 @@ class AudioOperationControllerTest {
         assertNull(controller.runExclusive(backgroundScope) {})
 
         cleanup.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.busy.value)
     }
 
@@ -73,13 +73,13 @@ class AudioOperationControllerTest {
         assertEquals(1, active)
 
         oldCleanup.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(controller.startGeneration(backgroundScope) {
             active++
             maxActive = maxOf(maxActive, active)
             active--
         })
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, maxActive)
         assertEquals(0, active)
         assertFalse(controller.busy.value)
@@ -108,11 +108,11 @@ class AudioOperationControllerTest {
         assertNull(controller.runExclusive(backgroundScope) { deleted = true })
         assertFalse(deleted)
         cleanup.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
 
         val deletion = controller.runExclusive(backgroundScope) { deleted = true }
         assertNotNull(deletion)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(deleted)
         assertFalse(controller.busy.value)
     }
@@ -138,13 +138,13 @@ class AudioOperationControllerTest {
         assertTrue(controller.busy.value)
 
         cleanup.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
         val secondGate = CompletableDeferred<Unit>()
         assertTrue(controller.startGeneration(backgroundScope) { secondGate.await() })
         runCurrent()
         assertTrue(controller.busy.value)
         secondGate.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.busy.value)
     }
 
@@ -152,7 +152,7 @@ class AudioOperationControllerTest {
     fun normalFailureAndCancellationAllReleaseBusyState() = runTest {
         val controller = AudioOperationController()
         assertTrue(controller.startGeneration(backgroundScope) {})
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.busy.value)
 
         assertTrue(controller.startGeneration(backgroundScope) {
@@ -162,14 +162,14 @@ class AudioOperationControllerTest {
                 // Mirrors MainActivity handling a generation failure before the controller releases busy.
             }
         })
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.busy.value)
 
         val gate = CompletableDeferred<Unit>()
         assertTrue(controller.startGeneration(backgroundScope) { gate.await() })
         runCurrent()
         controller.cancelGeneration()
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.busy.value)
     }
 
@@ -194,7 +194,7 @@ class AudioOperationControllerTest {
         runCurrent()
         assertEquals(listOf(1), persistedSegments)
         cleanup.complete(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf(1), persistedSegments)
     }
 }
