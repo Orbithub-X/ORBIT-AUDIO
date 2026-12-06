@@ -571,16 +571,14 @@ private fun OrbitVoiceApp() {
                             }
                             status = "音频及其分段已删除"
                         } catch (error: Exception) {
-                            val persisted = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    audioRepository.reconcile()
-                                    audioRepository.getItem(target.id)
-                                }.getOrNull()
+                            val readBack = withContext(Dispatchers.IO) {
+                                runCatching { audioRepository.reconcile() }
+                                runCatching { audioRepository.getItem(target.id) }
                             }
-                            status = if (persisted == null) {
-                                "删除操作中断；音频库已重新核对，请刷新列表"
-                            } else {
-                                "删除失败，记录仍存在：${error.message ?: "请重试"}"
+                            status = when {
+                                readBack.isFailure -> "删除失败，无法重新读取音频记录：${error.message ?: "请重试"}"
+                                readBack.getOrNull() == null -> "音频记录已不存在；已重新核对音频库"
+                                else -> "删除失败，记录仍存在：${error.message ?: "请重试"}"
                             }
                         } finally {
                             deleteTarget = null
