@@ -34,10 +34,16 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onDestroy() {
-        player?.release()
-        player = null
-        mediaSession?.release()
-        mediaSession = null
+        // Detach the session from its player before releasing the engine. Nulling
+        // each owner first makes cleanup idempotent if teardown is re-entered.
+        mediaSession?.also {
+            mediaSession = null
+            it.release()
+        }
+        player?.also {
+            player = null
+            it.release()
+        }
         super.onDestroy()
     }
 }

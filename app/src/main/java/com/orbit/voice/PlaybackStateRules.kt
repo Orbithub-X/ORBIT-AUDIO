@@ -1,5 +1,11 @@
 package com.orbit.voice
 
+import android.os.Looper
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+
 /** Pure playback helpers shared by the UI and JVM tests. */
 object PlaybackStateRules {
     val supportedSpeeds: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
@@ -30,13 +36,32 @@ object PlaybackStateRules {
 }
 
 object PlaybackCoordinator {
-    /** Stop and detach a file before its owning article is deleted. */
-    fun clearIfPlayingArticle(controller: androidx.media3.session.MediaController, articleId: String): Boolean {
+    /**
+     * Stop and detach the article media, then wait until the controller has
+     * observed an empty timeline and IDLE state before its backing file is deleted.
+     *
+     * MediaController is application-looper confined; callers must invoke this
+     * from that looper (the Activity uses the main thread).
+     */
+    suspend fun clearIfPlayingArticleAndAwait(
+        controller: MediaController,
+        articleId: String,
+        timeoutMs: Long = 5_000L
+    ): Boolean {
+        check(Looper.myLooper() == controller.applicationLooper) {
+            "MediaController must be accessed from its application looper"
+        }
         if (PlaybackStateRules.articleIdFromMediaId(controller.currentMediaItem?.mediaId) != articleId) {
             return false
         }
+
         controller.stop()
         controller.clearMediaItems()
+        withTimeout(timeoutMs) {
+            while (controller.currentMediaItem != null || controller.playbackState != Player.STATE_IDLE) {
+                delay(16L)
+            }
+        }
         return true
     }
 }

@@ -561,9 +561,10 @@ private fun OrbitVoiceApp() {
                         try {
                             val controller = mediaController
                                 ?: throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
-                            if (PlaybackCoordinator.clearIfPlayingArticle(controller, target.id)) {
-                                playbackSnapshot = readPlaybackSnapshot(controller)
-                            }
+                            // Do not delete the backing file until MediaController has
+                            // observed the empty timeline and IDLE state after clearMediaItems().
+                            PlaybackCoordinator.clearIfPlayingArticleAndAwait(controller, target.id)
+                            playbackSnapshot = readPlaybackSnapshot(controller)
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
                             if (selectedItemId == target.id) {
                                 selectedItemId = null
@@ -633,7 +634,25 @@ private fun PlaybackControls(controller: MediaController?, snapshot: PlaybackSna
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("播放控制", style = MaterialTheme.typography.titleMedium)
             Text(when { !hasMedia -> "当前没有播放内容"; snapshot.isPlaying -> "正在播放"; snapshot.playbackState == Player.STATE_ENDED -> "播放完成"; snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"; else -> "已暂停" }, style = MaterialTheme.typography.bodySmall)
-            Slider(value = progress, onValueChange = { fraction -> if (duration != null) controller?.seekTo((fraction * duration).toLong()) }, enabled = controller != null && duration != null && duration > 0L)
+            var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
+            var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
+            LaunchedEffect(progress, isDragging) {
+                if (!isDragging) sliderValue = progress
+            }
+            Slider(
+                value = sliderValue,
+                onValueChange = { fraction ->
+                    sliderValue = fraction
+                    isDragging = true
+                },
+                onValueChangeFinished = {
+                    if (duration != null && duration > 0L) {
+                        controller?.seekTo((sliderValue * duration).toLong())
+                    }
+                    isDragging = false
+                },
+                enabled = controller != null && duration != null && duration > 0L
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
                 Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall)
