@@ -28,3 +28,15 @@ object PlaybackStateRules {
     fun isSupportedSpeed(speed: Float): Boolean =
         supportedSpeeds.any { it == speed }
 }
+
+object PlaybackCoordinator {
+    /** Stop and detach a file before its owning article is deleted. */
+    fun clearIfPlayingArticle(controller: androidx.media3.session.MediaController, articleId: String): Boolean {
+        if (PlaybackStateRules.articleIdFromMediaId(controller.currentMediaItem?.mediaId) != articleId) {
+            return false
+        }
+        controller.stop()
+        controller.clearMediaItems()
+        return true
+    }
+}
