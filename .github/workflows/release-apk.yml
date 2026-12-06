@@ -77,7 +77,7 @@ jobs:
           chmod 600 "$keystore_file"
 
           export ANDROID_KEYSTORE_PATH="$keystore_file"
-          ./gradlew --no-daemon :app:assembleRelease
+          gradle --no-daemon :app:assembleRelease
 
           apk="app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
