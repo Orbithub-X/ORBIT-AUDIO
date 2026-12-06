@@ -148,7 +148,7 @@ jobs:
           test -x "$apkanalyzer"
 
           signer_output="$("$apksigner" verify --verbose --print-certs "$apk" 2>&1)"
-          actual_sha256="$(printf '%s\n' "$signer_output" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print $2; exit }' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          actual_sha256="$(printf '%s\n' "$signer_output" | awk '/certificate SHA-256 digest:/ { sub(/^.*certificate SHA-256 digest:[[:space:]]*/, ""); gsub(/:/, ""); gsub(/[[:space:]]/, ""); print toupper($0); exit }')"
           if [[ ! "$actual_sha256" =~ ^[A-F0-9]{64}$ ]]; then
             echo "::error::T3-B failed: apksigner did not return a valid signer SHA-256 digest."
             printf '%s\n' "$signer_output"
