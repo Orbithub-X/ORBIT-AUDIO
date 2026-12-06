@@ -16,7 +16,7 @@ import org.junit.Test
 class AudioOperationControllerTest {
     @Test
     fun cancellationKeepsBusyUntilNonCancellableCleanupFinishes() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         val entered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
         assertTrue(controller.startGeneration(backgroundScope) {
@@ -43,7 +43,7 @@ class AudioOperationControllerTest {
 
     @Test
     fun stopThenImmediateRegenerationWaitsForOldCleanupAndNeverOverlaps() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         val oldCleanup = CompletableDeferred<Unit>()
         val oldEntered = CompletableDeferred<Unit>()
         var active = 0
@@ -87,7 +87,7 @@ class AudioOperationControllerTest {
 
     @Test
     fun stopThenImmediateDeleteCannotEnterUntilGenerationCleanupCompletes() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         val cleanup = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         var deleted = false
@@ -119,7 +119,7 @@ class AudioOperationControllerTest {
 
     @Test
     fun obsoleteGenerationCannotReleaseTheNextOperationSlot() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         val cleanup = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
 
@@ -150,7 +150,7 @@ class AudioOperationControllerTest {
 
     @Test
     fun normalFailureAndCancellationAllReleaseBusyState() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         assertTrue(controller.startGeneration(backgroundScope) {})
         runCurrent()
         assertFalse(controller.busy.value)
@@ -175,7 +175,7 @@ class AudioOperationControllerTest {
 
     @Test
     fun cancellationPreservesAlreadyPersistedSegments() = runTest {
-        val controller = AudioOperationController()
+        val controller = AudioOperationController(backgroundScope)
         val persistedSegments = mutableListOf(1)
         val cleanup = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
