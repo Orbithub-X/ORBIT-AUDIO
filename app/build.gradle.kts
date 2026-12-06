@@ -16,10 +16,10 @@ android {
     signingConfigs {
         create("release") {
             storeType = "pkcs12"
-            storeFile = file(releaseKeystorePath ?: "")
-            storePassword = releaseKeystorePassword ?: ""
-            keyPassword = releaseKeystorePassword ?: ""
-            keyAlias = releaseKeyAlias ?: ""
+            storeFile = releaseKeystorePath?.takeIf { it.isNotBlank() }?.let { file(it) }
+            storePassword = releaseKeystorePassword
+            keyPassword = releaseKeystorePassword
+            keyAlias = releaseKeyAlias
         }
     }
 
