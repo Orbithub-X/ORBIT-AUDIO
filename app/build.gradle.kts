@@ -74,11 +74,11 @@ val verifyReleaseSigningConfiguration by tasks.registering {
     }
 }
 
-// AGP wires assembleRelease through preReleaseBuild. Attach validation to that
-// lifecycle task so every Release build validates before packaging/signing,
-// while assembleDebug remains independent of Release credentials.
+// Attach validation to the Release lifecycle task before packaging/signing.
+// Also wire it directly to assembleRelease so the requested entry point has an
+// explicit dependency; assembleDebug remains independent of Release credentials.
 tasks.configureEach {
-    if (name == "preReleaseBuild") {
+    if (name == "preReleaseBuild" || name == "assembleRelease") {
         dependsOn(verifyReleaseSigningConfiguration)
     }
 }
