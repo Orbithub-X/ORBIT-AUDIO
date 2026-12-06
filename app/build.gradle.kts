@@ -33,6 +33,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isDebuggable = false
@@ -45,6 +48,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        tasks.register("verifyReleaseApplicationId") {
+            group = "verification"
+            description = "Verifies that the Release variant keeps the production applicationId."
+            doLast {
+                val actualApplicationId = variant.applicationId.get()
+                check(actualApplicationId == "com.orbit.audio") {
+                    "Release applicationId changed: expected com.orbit.audio, got $actualApplicationId"
+                }
+                println("Verified Release applicationId: $actualApplicationId")
+            }
+        }
+    }
 }
 
 val verifyReleaseSigningConfiguration by tasks.registering {

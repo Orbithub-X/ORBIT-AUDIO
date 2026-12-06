@@ -1,10 +1,10 @@
-name: Build ORBIT VOICE APK and run tests
+name: Build ORBIT AUDIO QA Debug APK and run tests
 
 on:
   workflow_dispatch:
     inputs:
       run_android_instrumentation:
-        description: "Also run Android Keystore tests on an Android emulator"
+        description: "Also run Android instrumentation tests on an Android emulator"
         type: boolean
         required: false
         default: false
@@ -70,16 +70,37 @@ jobs:
       - name: Run JVM unit tests
         run: gradle --no-daemon testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Verify Release applicationId remains production identity
+        run: gradle --no-daemon :app:verifyReleaseApplicationId
+
+      - name: Build QA Debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Verify APK output
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify QA Debug APK applicationId and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
 
-      - name: Upload debug APK
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK_ROOT"
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$AAPT"
+          test -x "$APKSIGNER"
+
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.orbit.audio.debug'"
+          echo "Verified QA Debug APK applicationId: com.orbit.audio.debug"
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          echo "QA Debug APK signature verification: PASS"
+
+      - name: Upload QA Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ORBIT-VOICE-p0-3a-debug-apk
+          name: ORBIT-AUDIO-P0-3A-QA-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
