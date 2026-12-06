@@ -103,8 +103,8 @@ class AudioDatabaseInstrumentedTest {
             assertEquals("audio/legacy-item/segment_0001.mp3",
                 runBlocking { db.audioDao().getSegments("legacy-item") }.single().relativePath)
             assertEquals(2, db.openHelper.readableDatabase.version)
-            val cursor = db.openHelper.readableDatabase.rawQuery(
-                "PRAGMA index_list('audio_items')", null
+            val cursor = db.openHelper.readableDatabase.query(
+                "PRAGMA index_list('audio_items')", emptyArray()
             )
             var foundUpdatedIndex = false
             cursor.use {
