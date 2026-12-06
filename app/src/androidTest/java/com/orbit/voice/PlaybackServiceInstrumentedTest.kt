@@ -31,7 +31,7 @@ class PlaybackServiceInstrumentedTest {
     fun servicePlaysPausesResumesChangesSpeedAndClearsFileBeforeDeletion() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val audioFile = File.createTempFile("orbit-playback-test-", ".wav", context.cacheDir)
-        context.assets.open("playback_test.wav").use { input ->
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
             audioFile.outputStream().use { output -> input.copyTo(output) }
         }
 
