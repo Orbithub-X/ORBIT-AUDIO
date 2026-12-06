@@ -10,3 +10,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+*.p12
+*.jks
+*.keystore
+keystore.properties
