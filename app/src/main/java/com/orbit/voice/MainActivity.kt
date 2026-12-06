@@ -56,9 +56,10 @@ private val http = OkHttpClient.Builder()
 @Composable
 private fun OrbitVoiceApp() {
     val context = LocalContext.current
+    val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
     val credentialStore = remember(context) { SecureCredentialStore(context) }
-    val audioRepository = remember(context) { AudioRepository(context) }
+    val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
 
     var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
@@ -76,8 +77,12 @@ private fun OrbitVoiceApp() {
     var article by remember { mutableStateOf("") }
     var chunkSize by remember { mutableStateOf("1800") }
     var status by remember { mutableStateOf("正在读取本地配置…") }
-    val operationController = remember { AudioOperationController() }
+    val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
+    val operationStatus by operationController.status.collectAsState()
+    val operationProgress by operationController.progress.collectAsState()
+    val operationTotalProgress by operationController.totalProgress.collectAsState()
+    val activeContentId by operationController.contentId.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var progress by remember { mutableIntStateOf(0) }
@@ -85,10 +90,16 @@ private fun OrbitVoiceApp() {
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     val scope = rememberCoroutineScope()
 
-    // Repair interrupted file/database writes and clear abandoned .part files.
-    LaunchedEffect(audioRepository) {
-        runCatching { withContext(Dispatchers.IO) { audioRepository.reconcile() } }
-            .onFailure { status = "音频库检查未能完成：${it.message}" }
+    // Coalesced startup recovery uses the same process-wide gate as writes and deletes.
+    LaunchedEffect(audioRepository, operationController) {
+        operationController.requestReconcile {
+            withContext(Dispatchers.IO) { audioRepository.reconcile() }
+        }?.invokeOnCompletion { error ->
+            if (error != null && error !is CancellationException) operationController.updateStatus("音频库检查未能完成：${error.message}")
+        }
+    }
+    LaunchedEffect(activeContentId) {
+        activeContentId?.let { selectedItemId = it; screen = OrbitScreen.DETAIL }
     }
 
     // P0-1: restore the Keystore-protected credentials and validate without deleting them on transient errors.
@@ -299,8 +310,8 @@ private fun OrbitVoiceApp() {
                                 }
                                 val title = article.lineSequence().map { it.trim() }
                                     .firstOrNull { it.isNotEmpty() }?.take(60) ?: "未命名朗读"
-                                progress = 0
-                                totalProgress = chunks.size
+                                operationController.updateProgress(0, chunks.size)
+                                operationController.updateStatus("准备开始生成…")
                                 operationController.startGeneration(scope) {
                                     var contentId: String? = null
                                     try {
@@ -308,12 +319,11 @@ private fun OrbitVoiceApp() {
                                             audioRepository.createItem(title, chunks.size)
                                         }
                                         contentId = item.id
-                                        selectedItemId = item.id
-                                        screen = OrbitScreen.DETAIL
-                                        status = "已创建音频记录，开始逐段生成…"
+                                        operationController.updateContentId(item.id)
+                                        operationController.updateStatus("已创建音频记录，开始逐段生成…")
 
                                         chunks.forEachIndexed { index, text ->
-                                            status = "正在生成第 ${index + 1}/${chunks.size} 段…"
+                                            operationController.updateStatus("正在生成第 ${index + 1}/${chunks.size} 段…")
                                             val bytes = withContext(Dispatchers.IO) {
                                                 requestTts(serverUrl, password, text)
                                             }
@@ -321,20 +331,20 @@ private fun OrbitVoiceApp() {
                                             withContext(Dispatchers.IO) {
                                                 audioRepository.saveSegment(item.id, index + 1, bytes)
                                             }
-                                            progress = index + 1
-                                            status = "已持久化 ${progress}/${chunks.size} 段"
+                                            operationController.updateProgress(index + 1, chunks.size)
+                                            operationController.updateStatus("已持久化 ${index + 1}/${chunks.size} 段")
                                         }
                                         withContext(Dispatchers.IO) {
                                             audioRepository.completeGeneration(item.id)
                                         }
-                                        status = "全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库"
+                                        operationController.updateStatus("全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库")
                                     } catch (cancelled: CancellationException) {
                                         contentId?.let { id ->
                                             withContext(NonCancellable + Dispatchers.IO) {
                                                 runCatching { audioRepository.markGenerationInterrupted(id) }
                                             }
                                         }
-                                        status = "生成已停止；此前成功保存的分段仍保留在音频库"
+                                        operationController.updateStatus("生成已停止；此前成功保存的分段仍保留在音频库")
                                         throw cancelled
                                     } catch (error: Exception) {
                                         contentId?.let { id ->
@@ -342,7 +352,7 @@ private fun OrbitVoiceApp() {
                                                 runCatching { audioRepository.markGenerationFailed(id) }
                                             }
                                         }
-                                        status = "生成中断：${error.message ?: "未知错误"}。此前成功的音频已保留"
+                                        operationController.updateStatus("生成中断：${error.message ?: "未知错误"}。此前成功的音频已保留")
                                     }
                                 }
                             }
@@ -351,14 +361,14 @@ private fun OrbitVoiceApp() {
                             enabled = busy,
                             onClick = {
                                 operationController.cancelGeneration()
-                                status = "正在停止后续生成…"
+                                operationController.updateStatus("正在停止后续生成…")
                             }
                         ) { Text("停止") }
                     }
-                    Text(status, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
                     if (busy) {
                         LinearProgressIndicator(
-                            progress = { if (totalProgress > 0) progress.toFloat() / totalProgress else 0f },
+                            progress = { if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -524,7 +534,6 @@ private fun OrbitVoiceApp() {
         onDispose {
             player?.release()
             player = null
-            operationController.cancelGeneration()
         }
     }
 }

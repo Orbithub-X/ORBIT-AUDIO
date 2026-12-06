@@ -10,57 +10,87 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/**
- * Serializes generation and destructive library operations.
- * Busy remains true until the operation body, including cancellation cleanup, returns.
- */
-internal class AudioOperationController {
+/** Process-scoped operation gate shared by Activity-facing controller handles. */
+internal class AudioOperationCoordinator(private val appScope: CoroutineScope) {
     private val stateLock = Any()
-    private val operationMutex = Mutex()
+    private val mutex = Mutex()
     private val mutableBusy = MutableStateFlow(false)
+    private val mutableStatus = MutableStateFlow("")
+    private val mutableProgress = MutableStateFlow(0)
+    private val mutableTotal = MutableStateFlow(0)
+    private val mutableContentId = MutableStateFlow<String?>(null)
     val busy: StateFlow<Boolean> = mutableBusy.asStateFlow()
+    val status: StateFlow<String> = mutableStatus.asStateFlow()
+    val progress: StateFlow<Int> = mutableProgress.asStateFlow()
+    val totalProgress: StateFlow<Int> = mutableTotal.asStateFlow()
+    val contentId: StateFlow<String?> = mutableContentId.asStateFlow()
+    private var active: Job? = null
+    private var generation: Job? = null
+    private var recovery: Job? = null
 
-    private var activeJob: Job? = null
-    private var generationJob: Job? = null
+    fun startGeneration(block: suspend () -> Unit): Boolean = start(true, block) != null
+    fun runExclusive(block: suspend () -> Unit): Job? = start(false, block)
 
-    fun startGeneration(scope: CoroutineScope, block: suspend () -> Unit): Boolean =
-        startOperation(scope, isGeneration = true, block = block) != null
-
-    fun runExclusive(scope: CoroutineScope, block: suspend () -> Unit): Job? =
-        startOperation(scope, isGeneration = false, block = block)
-
-    fun cancelGeneration() {
-        synchronized(stateLock) {
-            generationJob?.cancel()
-        }
-    }
-
-    private fun startOperation(
-        scope: CoroutineScope,
-        isGeneration: Boolean,
-        block: suspend () -> Unit
-    ): Job? = synchronized(stateLock) {
-        if (activeJob?.isCompleted == false || mutableBusy.value) return@synchronized null
-
+    fun requestReconcile(block: suspend () -> Unit): Job? = synchronized(stateLock) {
+        recovery?.takeIf { it.isActive }?.let { return@synchronized it }
         mutableBusy.value = true
-        lateinit var launched: Job
-        launched = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                operationMutex.withLock { block() }
-            } finally {
-                synchronized(stateLock) {
-                    // An obsolete coroutine must never clear a newer operation's state.
-                    if (activeJob === launched) {
-                        activeJob = null
-                        generationJob = null
-                        mutableBusy.value = false
-                    }
+        lateinit var job: Job
+        job = appScope.launch(start = CoroutineStart.LAZY) { mutex.withLock { block() } }
+        recovery = job
+        job.invokeOnCompletion {
+            synchronized(stateLock) {
+                if (recovery === job) {
+                    recovery = null
+                    mutableBusy.value = active?.isActive == true
                 }
             }
         }
-        activeJob = launched
-        generationJob = if (isGeneration) launched else null
-        launched.start()
-        launched
+        job.start()
+        job
     }
+
+    fun cancelGeneration() { synchronized(stateLock) { generation?.cancel() } }
+    fun updateStatus(value: String) { mutableStatus.value = value }
+    fun updateProgress(value: Int, total: Int) { mutableProgress.value = value; mutableTotal.value = total }
+    fun updateContentId(value: String?) { mutableContentId.value = value }
+
+    private fun start(isGeneration: Boolean, block: suspend () -> Unit): Job? = synchronized(stateLock) {
+        if (mutableBusy.value || active?.isActive == true) return@synchronized null
+        mutableBusy.value = true
+        lateinit var job: Job
+        job = appScope.launch(start = CoroutineStart.LAZY) { mutex.withLock { block() } }
+        active = job
+        generation = if (isGeneration) job else null
+        // invokeOnCompletion also runs when a LAZY child is cancelled before start().
+        job.invokeOnCompletion {
+            synchronized(stateLock) {
+                if (active === job) {
+                    active = null
+                    generation = null
+                    mutableBusy.value = recovery?.isActive == true
+                }
+            }
+        }
+        job.start()
+        job
+    }
+}
+
+/** Separate UI handles are safe because they delegate to one Application-owned coordinator. */
+internal class AudioOperationController(private val coordinator: AudioOperationCoordinator) {
+    constructor(scope: CoroutineScope) : this(AudioOperationCoordinator(scope))
+    val busy get() = coordinator.busy
+    val status get() = coordinator.status
+    val progress get() = coordinator.progress
+    val totalProgress get() = coordinator.totalProgress
+    val contentId get() = coordinator.contentId
+    @Suppress("UNUSED_PARAMETER")
+    fun startGeneration(scope: CoroutineScope, block: suspend () -> Unit) = coordinator.startGeneration(block)
+    @Suppress("UNUSED_PARAMETER")
+    fun runExclusive(scope: CoroutineScope, block: suspend () -> Unit) = coordinator.runExclusive(block)
+    fun requestReconcile(block: suspend () -> Unit) = coordinator.requestReconcile(block)
+    fun cancelGeneration() = coordinator.cancelGeneration()
+    fun updateStatus(value: String) = coordinator.updateStatus(value)
+    fun updateProgress(value: Int, total: Int) = coordinator.updateProgress(value, total)
+    fun updateContentId(value: String?) = coordinator.updateContentId(value)
 }

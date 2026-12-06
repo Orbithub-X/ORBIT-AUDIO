@@ -25,7 +25,7 @@ class AudioFileStore(context: Context) {
     private val appFilesDir = context.applicationContext.filesDir.canonicalFile
     private val audioRootPath = File(appFilesDir, "audio").absoluteFile
     private val audioRoot = audioRootPath.canonicalFile
-    private val writeLock = Any()
+    private val writeLock = directoryLocks.computeIfAbsent(audioRoot.path) { Any() }
 
     private fun ensureAudioRootSafe() {
         if (audioRoot.path != audioRootPath.path || audioRoot.parentFile != appFilesDir) {
@@ -155,7 +155,11 @@ class AudioFileStore(context: Context) {
         require(contentId.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "无效的内容 ID" }
     }
 
+    internal fun <T> withDirectoryLockForTest(block: () -> T): T = synchronized(writeLock, block)
+
     companion object {
+        private val directoryLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
         /**
          * Confirms an MPEG audio frame header within the first 4 KiB. This rejects
          * JSON/text error payloads before any file receives an .mp3 extension.
