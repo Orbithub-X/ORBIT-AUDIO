@@ -618,7 +618,7 @@ private fun playSegment(controller: MediaController, file: File, articleId: Stri
     val item = MediaItem.Builder()
         .setMediaId(PlaybackStateRules.mediaId(articleId, segmentIndex))
         .setUri(Uri.fromFile(file))
-        .setMediaMetadata(MediaMetadata.Builder().setTitle("$articleTitle · 第$segmentIndex段").setArtist("ORBIT VOICE").build())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("$articleTitle · 第${segmentIndex}段").setArtist("ORBIT VOICE").build())
         .build()
     controller.setMediaItem(item)
     controller.prepare()
