@@ -2,7 +2,16 @@ package com.orbit.voice
 
 import android.content.ContentValues
 import android.content.Context
-import android.media.MediaPlayer
+import android.content.ComponentName
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -84,11 +93,40 @@ private fun OrbitVoiceApp() {
     val operationTotalProgress by operationController.totalProgress.collectAsState()
     val activeContentId by operationController.contentId.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var progress by remember { mutableIntStateOf(0) }
-    var totalProgress by remember { mutableIntStateOf(0) }
+    val controllerFuture = remember(context) {
+        MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+    }
+    var mediaController by remember { mutableStateOf<MediaController?>(null) }
+    var playbackSnapshot by remember { mutableStateOf(PlaybackSnapshot()) }
+    var speedMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(controllerFuture) {
+        onDispose { MediaController.releaseFuture(controllerFuture) }
+    }
+    LaunchedEffect(controllerFuture) {
+        controllerFuture.addListener(
+            { mediaController = runCatching { controllerFuture.get() }.getOrNull() },
+            context.mainExecutor
+        )
+    }
+    LaunchedEffect(mediaController) {
+        val controller = mediaController ?: return@LaunchedEffect
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                playbackSnapshot = readPlaybackSnapshot(player)
+            }
+        }
+        controller.addListener(listener)
+        try {
+            while (isActive) {
+                playbackSnapshot = readPlaybackSnapshot(controller)
+                delay(250)
+            }
+        } finally {
+            controller.removeListener(listener)
+        }
+    }
 
     // Coalesced startup recovery uses the same process-wide gate as writes and deletes.
     LaunchedEffect(audioRepository, operationController) {
@@ -400,7 +438,7 @@ private fun OrbitVoiceApp() {
                                         }) { Text("查看分段") }
                                         OutlinedButton(
                                             onClick = { deleteTarget = item },
-                                            enabled = !busy
+                                            enabled = !busy && mediaController != null
                                         ) { Text("删除") }
                                     }
                                 }
@@ -418,6 +456,12 @@ private fun OrbitVoiceApp() {
                         Text(
                             "${formatTime(selectedItem.createdAt)} · ${selectedItem.completedSegments}/${selectedItem.totalSegments} 段 · ${statusLabel(selectedItem.status)}",
                             style = MaterialTheme.typography.bodySmall
+                        )
+                        PlaybackControls(
+                            controller = mediaController,
+                            snapshot = playbackSnapshot,
+                            speedMenuExpanded = speedMenuExpanded,
+                            onSpeedMenuExpanded = { speedMenuExpanded = it }
                         )
                         if (selectedSegments.isEmpty()) {
                             Text("尚无成功保存的音频分段。")
@@ -452,9 +496,18 @@ private fun OrbitVoiceApp() {
                                                         if (file == null) {
                                                             status = "音频文件不存在或校验失败，请检查音频库"
                                                         } else {
-                                                            playAudio(file, segment.segmentIndex, player) { player = it }
-                                                                .onSuccess { status = "正在播放第 ${segment.segmentIndex} 段" }
-                                                                .onFailure { status = "播放失败：${it.message}" }
+                                                            val controller = mediaController
+                                                            if (controller == null) {
+                                                                status = "播放器服务尚未连接，请稍后重试"
+                                                            } else {
+                                                                runCatching {
+                                                                    playSegment(controller, file, selectedItem.id, selectedItem.title, segment.segmentIndex)
+                                                                }.onSuccess {
+                                                                    status = "正在播放第 ${segment.segmentIndex} 段"
+                                                                }.onFailure {
+                                                                    status = "播放失败：${it.message}"
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
