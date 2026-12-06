@@ -559,9 +559,12 @@ private fun OrbitVoiceApp() {
                     val target = deleteTarget ?: return@TextButton
                     operationController.runExclusive(scope) {
                         try {
-                            if (selectedItemId == target.id) {
-                                player?.release()
-                                player = null
+                            val controller = mediaController
+                                ?: throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
+                            if (PlaybackStateRules.articleIdFromMediaId(controller.currentMediaItem?.mediaId) == target.id) {
+                                controller.stop()
+                                controller.clearMediaItems()
+                                playbackSnapshot = readPlaybackSnapshot(controller)
                             }
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
                             if (selectedItemId == target.id) {
@@ -570,7 +573,17 @@ private fun OrbitVoiceApp() {
                             }
                             status = "音频及其分段已删除"
                         } catch (error: Exception) {
-                            status = "删除失败：${error.message ?: "请重试"}"
+                            val persisted = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    audioRepository.reconcile()
+                                    audioRepository.getItem(target.id)
+                                }.getOrNull()
+                            }
+                            status = if (persisted == null) {
+                                "删除操作中断；音频库已重新核对，请刷新列表"
+                            } else {
+                                "删除失败，记录仍存在：${error.message ?: "请重试"}"
+                            }
                         } finally {
                             deleteTarget = null
                         }
@@ -583,35 +596,73 @@ private fun OrbitVoiceApp() {
         )
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            player?.release()
-            player = null
+}
+
+private data class PlaybackSnapshot(
+    val mediaId: String? = null,
+    val isPlaying: Boolean = false,
+    val playbackState: Int = Player.STATE_IDLE,
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long? = null,
+    val speed: Float = 1.0f
+)
+
+private fun readPlaybackSnapshot(player: Player): PlaybackSnapshot = PlaybackSnapshot(
+    mediaId = player.currentMediaItem?.mediaId,
+    isPlaying = player.isPlaying,
+    playbackState = player.playbackState,
+    currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+    durationMs = PlaybackStateRules.normalizedDurationMs(player.duration, C.TIME_UNSET),
+    speed = player.playbackParameters.speed
+)
+
+private fun playSegment(controller: MediaController, file: File, articleId: String, articleTitle: String, segmentIndex: Int) {
+    val item = MediaItem.Builder()
+        .setMediaId(PlaybackStateRules.mediaId(articleId, segmentIndex))
+        .setUri(Uri.fromFile(file))
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("$articleTitle · 第$segmentIndex段").setArtist("ORBIT VOICE").build())
+        .build()
+    controller.setMediaItem(item)
+    controller.prepare()
+    controller.play()
+}
+
+@Composable
+private fun PlaybackControls(controller: MediaController?, snapshot: PlaybackSnapshot, speedMenuExpanded: Boolean, onSpeedMenuExpanded: (Boolean) -> Unit) {
+    val duration = snapshot.durationMs
+    val remaining = PlaybackStateRules.remainingDurationMs(duration, snapshot.currentPositionMs)
+    val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val hasMedia = snapshot.mediaId != null
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("播放控制", style = MaterialTheme.typography.titleMedium)
+            Text(when { !hasMedia -> "当前没有播放内容"; snapshot.isPlaying -> "正在播放"; snapshot.playbackState == Player.STATE_ENDED -> "播放完成"; snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"; else -> "已暂停" }, style = MaterialTheme.typography.bodySmall)
+            Slider(value = progress, onValueChange = { fraction -> if (duration != null) controller?.seekTo((fraction * duration).toLong()) }, enabled = controller != null && duration != null && duration > 0L)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
+                Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Button(enabled = controller != null && hasMedia, onClick = { if (snapshot.isPlaying) controller?.pause() else { if (snapshot.playbackState == Player.STATE_ENDED) controller?.seekTo(0L); controller?.play() } }) { Text(if (snapshot.isPlaying) "暂停" else "继续") }
+                Box {
+                    OutlinedButton(enabled = controller != null, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.2f".format(snapshot.speed)}x") }
+                    DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { onSpeedMenuExpanded(false) }) {
+                        PlaybackStateRules.supportedSpeeds.forEach { speed ->
+                            DropdownMenuItem(text = { Text("${"%.2f".format(speed)}x") }, onClick = { controller?.setPlaybackParameters(PlaybackParameters(speed)); onSpeedMenuExpanded(false) })
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-private fun playAudio(
-    file: File,
-    segmentIndex: Int,
-    previousPlayer: MediaPlayer?,
-    onPlayerChanged: (MediaPlayer?) -> Unit
-): Result<Unit> = runCatching {
-    previousPlayer?.release()
-    val mediaPlayer = MediaPlayer()
-    onPlayerChanged(mediaPlayer)
-    mediaPlayer.setDataSource(file.absolutePath)
-    mediaPlayer.setOnPreparedListener { prepared -> prepared.start() }
-    mediaPlayer.setOnCompletionListener { completed ->
-        completed.release()
-        onPlayerChanged(null)
-    }
-    mediaPlayer.setOnErrorListener { failed, _, _ ->
-        failed.release()
-        onPlayerChanged(null)
-        true
-    }
-    mediaPlayer.prepareAsync()
+private fun formatDuration(durationMs: Long): String {
+    val seconds = durationMs.coerceAtLeast(0L) / 1000L
+    val hours = seconds / 3600L
+    val minutes = (seconds % 3600L) / 60L
+    val remainder = seconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, remainder) else "%02d:%02d".format(minutes, remainder)
 }
 
 private fun authenticate(base: String, password: String): AuthResult {
