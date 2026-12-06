@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -17,6 +18,7 @@ class AudioOperationLifecycleInstrumentedTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context.applicationContext as OrbitVoiceApplication
         val oldController = AudioOperationController(app.operationCoordinator)
+        withTimeout(5_000) { oldController.busy.first { !it } }
         val entered = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         assertTrue(oldController.startGeneration(app.operationScope) {
@@ -44,6 +46,7 @@ class AudioOperationLifecycleInstrumentedTest {
             finish.complete(Unit)
             scenario.close()
         }
+        withTimeout(5_000) { oldController.busy.first { !it } }
         assertFalse(oldController.busy.value)
     }
 }

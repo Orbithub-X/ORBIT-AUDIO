@@ -131,31 +131,35 @@ class AudioRepositoryInstrumentedTest {
     }
 
     @Test
-    fun coordinatorPreventsRecoveryFromRacingRepositoryDeletion() = runBlocking {
-        withRepository("audio-repository-coordinated-delete.db") { _, store, repository ->
+    fun recoveryWaitsBetweenFileDeletionAndRoomRowDeletion() = runBlocking {
+        withRepository("audio-repository-coordinated-delete.db") { db, store, repository ->
             val item = repository.createItem("删除恢复互斥", 1)
             val segment = repository.saveSegment(item.id, 1, validMp3())
             val scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
             )
             val controller = AudioOperationController(AudioOperationCoordinator(scope))
-            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
-            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val filesDeleted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val allowRoomDelete = kotlinx.coroutines.CompletableDeferred<Unit>()
             val deletion = controller.runExclusive(scope) {
-                entered.complete(Unit)
-                release.await()
-                repository.deleteItem(item.id)
+                check(store.deleteContent(item.id))
+                filesDeleted.complete(Unit)
+                allowRoomDelete.await()
+                db.audioDao().deleteItemById(item.id)
             }
-            entered.await()
+            filesDeleted.await()
+            assertFalse(store.resolveRelativePath(segment.relativePath).exists())
+            assertNotNull(repository.getItem(item.id))
+
             val recovery = controller.requestReconcile { repository.reconcile() }
             assertNotNull(recovery)
-            assertTrue(store.resolveRelativePath(segment.relativePath).isFile)
             assertNotNull(repository.getItem(item.id))
-            release.complete(Unit)
+            allowRoomDelete.complete(Unit)
             deletion?.join()
             recovery?.join()
-            assertFalse(store.resolveRelativePath(segment.relativePath).exists())
+
             assertEquals(null, repository.getItem(item.id))
+            assertTrue(repository.getSegments(item.id).isEmpty())
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }

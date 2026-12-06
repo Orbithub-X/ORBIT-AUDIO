@@ -86,6 +86,7 @@ class AudioFileStoreInstrumentedTest {
         val part = java.io.File(directory, ".segment_0001.mp3.test.part").apply { writeText("partial") }
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
+        val cleanupStarted = java.util.concurrent.CountDownLatch(1)
         val cleanupDone = java.util.concurrent.atomic.AtomicBoolean(false)
         val writer = Thread {
             first.withDirectoryLockForTest {
@@ -95,8 +96,9 @@ class AudioFileStoreInstrumentedTest {
         }
         writer.start()
         assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        val cleaner = Thread { second.cleanupTemporaryFiles(); cleanupDone.set(true) }
+        val cleaner = Thread { cleanupStarted.countDown(); second.cleanupTemporaryFiles(); cleanupDone.set(true) }
         cleaner.start()
+        assertTrue(cleanupStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
         try {
             assertFalse(cleanupDone.get())
             assertTrue(part.exists())
