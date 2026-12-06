@@ -22,8 +22,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,6 +34,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
@@ -41,7 +45,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class AudioPart(val index: Int, val text: String, val file: File)
+private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL }
 
 private val http = OkHttpClient.Builder()
     .connectTimeout(30, TimeUnit.SECONDS)
@@ -52,8 +56,19 @@ private val http = OkHttpClient.Builder()
 @Composable
 private fun OrbitVoiceApp() {
     val context = LocalContext.current
+    val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
     val credentialStore = remember(context) { SecureCredentialStore(context) }
+    val audioRepository = remember(app) { app.audioRepository }
+    val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
+
+    var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
+    var selectedItemId by remember { mutableStateOf<String?>(null) }
+    val selectedSegmentsFlow = remember(selectedItemId) {
+        audioRepository.observeSegments(selectedItemId.orEmpty())
+    }
+    val selectedSegments by selectedSegmentsFlow.collectAsState(initial = emptyList())
+    val selectedItem = audioItems.firstOrNull { it.id == selectedItemId }
 
     var serverUrl by remember { mutableStateOf(prefs.getString("server", "") ?: "") }
     var password by remember { mutableStateOf("") }
@@ -62,15 +77,32 @@ private fun OrbitVoiceApp() {
     var article by remember { mutableStateOf("") }
     var chunkSize by remember { mutableStateOf("1800") }
     var status by remember { mutableStateOf("正在读取本地配置…") }
-    var busy by remember { mutableStateOf(false) }
+    val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
+    val busy by operationController.busy.collectAsState()
+    val operationStatus by operationController.status.collectAsState()
+    val operationProgress by operationController.progress.collectAsState()
+    val operationTotalProgress by operationController.totalProgress.collectAsState()
+    val activeContentId by operationController.contentId.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
-    var parts by remember { mutableStateOf(listOf<AudioPart>()) }
-    var currentJob by remember { mutableStateOf<Job?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var progress by remember { mutableIntStateOf(0) }
+    var totalProgress by remember { mutableIntStateOf(0) }
+    var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     val scope = rememberCoroutineScope()
 
-    // Restore credentials and validate asynchronously; transient failures never erase them.
+    // Coalesced startup recovery uses the same process-wide gate as writes and deletes.
+    LaunchedEffect(audioRepository, operationController) {
+        operationController.requestReconcile {
+            withContext(Dispatchers.IO) { audioRepository.reconcile() }
+        }?.invokeOnCompletion { error ->
+            if (error != null && error !is CancellationException) operationController.updateStatus("音频库检查未能完成：${error.message}")
+        }
+    }
+    LaunchedEffect(activeContentId) {
+        activeContentId?.let { selectedItemId = it; screen = OrbitScreen.DETAIL }
+    }
+
+    // P0-1: restore the Keystore-protected credentials and validate without deleting them on transient errors.
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
             runCatching { credentialStore.load() }
@@ -129,221 +161,404 @@ private fun OrbitVoiceApp() {
             Text("ORBIT VOICE", style = MaterialTheme.typography.headlineMedium)
             Text("中文 AI 朗读 · 分段生成 MP3")
 
-            OutlinedTextField(
-                value = serverUrl,
-                onValueChange = { serverUrl = it.trim(); authenticated = false },
-                label = { Text("Cloudflare Worker 地址") },
-                placeholder = { Text("https://your-worker.workers.dev") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; authenticated = false },
-                label = { Text("工具访问密码") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
-                        )
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { screen = OrbitScreen.GENERATE }) {
+                    Text(if (screen == OrbitScreen.GENERATE) "• 开始朗读" else "开始朗读")
                 }
-            )
+                TextButton(onClick = { screen = OrbitScreen.LIBRARY }) {
+                    Text(if (screen == OrbitScreen.LIBRARY) "• 音频库" else "音频库")
+                }
+                if (screen == OrbitScreen.DETAIL && selectedItemId != null) {
+                    TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回列表") }
+                }
+            }
+            HorizontalDivider()
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !busy, onClick = {
-                    val normalizedUrl = runCatching { normalizeBase(serverUrl) }.getOrElse {
-                        status = "服务器地址无效：必须使用 HTTPS 地址"
-                        return@Button
-                    }
-                    if (password.isEmpty()) {
-                        status = "请输入工具访问密码"
-                        return@Button
-                    }
-
-                    scope.launch {
-                        status = "正在验证服务端…"
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { authenticate(normalizedUrl, password) }
-                                .getOrElse { AuthResult.NetworkError }
-                        }
-                        when (result) {
-                            AuthResult.Authenticated -> {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        credentialStore.save(normalizedUrl, password)
-                                    }
-                                    serverUrl = normalizedUrl
-                                    authenticated = true
-                                    status = "服务端连接成功，安全配置已保存"
-                                } catch (_: Exception) {
-                                    // Authentication still works for this session even if local storage fails.
-                                    authenticated = true
-                                    status = "服务端验证成功，但本地安全保存失败；本次可用，重启后需重新配置"
-                                }
-                            }
-                            AuthResult.Unauthorized -> {
-                                authenticated = false
-                                status = "验证失败：访问密码错误或已失效。原有已保存配置未被覆盖"
-                            }
-                            is AuthResult.ServerError -> {
-                                authenticated = false
-                                status = "服务器暂时异常（HTTP ${result.statusCode}），请稍后重试；未修改已保存配置"
-                            }
-                            is AuthResult.HttpError -> {
-                                authenticated = false
-                                status = "验证请求失败（HTTP ${result.statusCode}），请检查 Worker 地址；未修改已保存配置"
-                            }
-                            AuthResult.NetworkError -> {
-                                authenticated = false
-                                status = "网络连接失败，请检查网络后重试；未修改已保存配置"
+            when (screen) {
+                OrbitScreen.GENERATE -> {
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it.trim(); authenticated = false },
+                        label = { Text("Cloudflare Worker 地址") },
+                        placeholder = { Text("https://your-worker.workers.dev") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; authenticated = false },
+                        label = { Text("工具访问密码") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                )
                             }
                         }
-                    }
-                }) { Text("验证并保存配置") }
-
-                Text(
-                    if (authenticated) "已验证" else "未验证",
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
-
-            TextButton(
-                onClick = { showClearConfirmation = true },
-                enabled = !busy
-            ) {
-                Text("清除已保存配置")
-            }
-
-            if (showClearConfirmation) {
-                AlertDialog(
-                    onDismissRequest = { showClearConfirmation = false },
-                    title = { Text("清除本地配置？") },
-                    text = { Text("这将同时删除已保存的 Worker 地址、加密访问密码及对应的 Android Keystore 密钥。此操作不可撤销。") },
-                    confirmButton = {
-                        TextButton(onClick = {
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !busy, onClick = {
+                            val normalizedUrl = runCatching { normalizeBase(serverUrl) }.getOrElse {
+                                status = "服务器地址无效：必须使用 HTTPS 地址"
+                                return@Button
+                            }
+                            if (password.isEmpty()) {
+                                status = "请输入工具访问密码"
+                                return@Button
+                            }
                             scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { credentialStore.clear() }
-                                    serverUrl = ""
-                                    password = ""
-                                    passwordVisible = false
-                                    authenticated = false
-                                    showClearConfirmation = false
-                                    status = "本地配置已清除，请重新输入服务器地址和访问密码"
-                                } catch (_: Exception) {
-                                    showClearConfirmation = false
-                                    status = "清除配置未能完全完成，请重试"
+                                status = "正在验证服务端…"
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { authenticate(normalizedUrl, password) }
+                                        .getOrElse { AuthResult.NetworkError }
+                                }
+                                when (result) {
+                                    AuthResult.Authenticated -> {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                credentialStore.save(normalizedUrl, password)
+                                            }
+                                            serverUrl = normalizedUrl
+                                            authenticated = true
+                                            status = "服务端连接成功，安全配置已保存"
+                                        } catch (_: Exception) {
+                                            authenticated = true
+                                            status = "服务端验证成功，但本地安全保存失败；本次可用，重启后需重新配置"
+                                        }
+                                    }
+                                    AuthResult.Unauthorized -> {
+                                        authenticated = false
+                                        status = "验证失败：访问密码错误或已失效。原有已保存配置未被覆盖"
+                                    }
+                                    is AuthResult.ServerError -> {
+                                        authenticated = false
+                                        status = "服务器暂时异常（HTTP ${result.statusCode}），请稍后重试；未修改已保存配置"
+                                    }
+                                    is AuthResult.HttpError -> {
+                                        authenticated = false
+                                        status = "验证请求失败（HTTP ${result.statusCode}），请检查 Worker 地址；未修改已保存配置"
+                                    }
+                                    AuthResult.NetworkError -> {
+                                        authenticated = false
+                                        status = "网络连接失败，请检查网络后重试；未修改已保存配置"
+                                    }
                                 }
                             }
-                        }) { Text("确认清除") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showClearConfirmation = false }) { Text("取消") }
+                        }) { Text("验证并保存配置") }
+                        Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp))
                     }
-                )
-            }
-
-            Divider()
-
-            OutlinedTextField(
-                value = article, onValueChange = { article = it },
-                label = { Text("粘贴需要朗读的文章") },
-                modifier = Modifier.fillMaxWidth().height(190.dp),
-                minLines = 5
-            )
-            OutlinedTextField(
-                value = chunkSize, onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
-                label = { Text("每段最大字符数（建议 1800）") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = authenticated && !busy && article.isNotBlank(), onClick = {
-                    val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1800
-                    val chunks = splitText(article, size)
-                    if (chunks.isEmpty()) { status = "没有可朗读的文本"; return@Button }
-                    parts = emptyList()
-                    progress = 0
-                    busy = true
-                    currentJob = scope.launch {
-                        try {
-                            chunks.forEachIndexed { index, text ->
-                                if (!busy) return@forEachIndexed
-                                status = "正在生成第 ${index + 1}/${chunks.size} 段…"
-                                val bytes = withContext(Dispatchers.IO) { requestTts(serverUrl, password, text) }
-                                val file = File(context.cacheDir, "orbit_voice_${System.currentTimeMillis()}_${index + 1}.mp3")
-                                file.writeBytes(bytes)
-                                parts = parts + AudioPart(index + 1, text, file)
-                                progress = index + 1
-                                status = "已完成 $progress/${chunks.size} 段"
-                            }
-                            if (progress == chunks.size) status = "全部生成完成，共 ${parts.size} 段"
-                        } catch (e: Exception) {
-                            status = "生成中断：${e.message}。已成功生成的音频已保留。"
-                        } finally {
-                            busy = false
-                            currentJob = null
-                        }
+                    TextButton(onClick = { showClearConfirmation = true }, enabled = !busy) {
+                        Text("清除已保存配置")
                     }
-                }) { Text("开始生成") }
-                OutlinedButton(enabled = busy, onClick = {
-                    busy = false
-                    currentJob?.cancel()
-                    status = "已停止后续生成，已完成音频保留"
-                }) { Text("停止") }
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium)
-            if (busy || progress > 0) LinearProgressIndicator(
-                progress = { if (busy) progress.toFloat() / maxOf(splitText(article, chunkSize.toIntOrNull() ?: 1800).size, 1) else 1f },
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (parts.isNotEmpty()) {
-                Text("已生成音频（${parts.size} 段）", style = MaterialTheme.typography.titleMedium)
-                parts.forEach { part ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("第 ${part.index} 段")
-                            Text(part.text.take(110) + if (part.text.length > 110) "…" else "")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    try {
-                                        player?.release()
-                                        player = MediaPlayer().apply {
-                                            setDataSource(part.file.absolutePath)
-                                            setOnCompletionListener { it.release(); player = null }
-                                            prepare()
-                                            start()
-                                        }
-                                        status = "正在播放第 ${part.index} 段"
-                                    } catch (e: Exception) { status = "播放失败：${e.message}" }
-                                }) { Text("播放") }
-                                OutlinedButton(onClick = {
+                    if (showClearConfirmation) {
+                        AlertDialog(
+                            onDismissRequest = { showClearConfirmation = false },
+                            title = { Text("清除本地配置？") },
+                            text = { Text("这将同时删除已保存的 Worker 地址、加密访问密码及对应的 Android Keystore 密钥。此操作不可撤销。") },
+                            confirmButton = {
+                                TextButton(onClick = {
                                     scope.launch {
                                         try {
-                                            val name = "ORBIT-VOICE-${part.index}-${System.currentTimeMillis()}.mp3"
-                                            val uri = withContext(Dispatchers.IO) { saveMp3(context, part.file, name) }
-                                            status = if (uri != null) "已保存到手机 Downloads：$name" else "保存失败"
-                                        } catch (e: Exception) { status = "保存失败：${e.message}" }
+                                            withContext(Dispatchers.IO) { credentialStore.clear() }
+                                            serverUrl = ""
+                                            password = ""
+                                            passwordVisible = false
+                                            authenticated = false
+                                            showClearConfirmation = false
+                                            status = "本地配置已清除，请重新输入服务器地址和访问密码"
+                                        } catch (_: Exception) {
+                                            showClearConfirmation = false
+                                            status = "清除配置未能完全完成，请重试"
+                                        }
                                     }
-                                }) { Text("保存 MP3") }
+                                }) { Text("确认清除") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showClearConfirmation = false }) { Text("取消") }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider()
+                    OutlinedTextField(
+                        value = article,
+                        onValueChange = { article = it },
+                        label = { Text("粘贴需要朗读的文章") },
+                        modifier = Modifier.fillMaxWidth().height(190.dp),
+                        minLines = 5
+                    )
+                    OutlinedTextField(
+                        value = chunkSize,
+                        onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
+                        label = { Text("每段最大字符数（建议 1800）") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = authenticated && !busy && article.isNotBlank(),
+                            onClick = {
+                                val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1800
+                                val chunks = splitText(article, size)
+                                if (chunks.isEmpty()) {
+                                    status = "没有可朗读的文本"
+                                    return@Button
+                                }
+                                val title = article.lineSequence().map { it.trim() }
+                                    .firstOrNull { it.isNotEmpty() }?.take(60) ?: "未命名朗读"
+                                operationController.updateProgress(0, chunks.size)
+                                operationController.updateStatus("准备开始生成…")
+                                operationController.startGeneration(scope) {
+                                    var contentId: String? = null
+                                    try {
+                                        val item = withContext(Dispatchers.IO) {
+                                            audioRepository.createItem(title, chunks.size)
+                                        }
+                                        contentId = item.id
+                                        operationController.updateContentId(item.id)
+                                        operationController.updateStatus("已创建音频记录，开始逐段生成…")
+
+                                        chunks.forEachIndexed { index, text ->
+                                            operationController.updateStatus("正在生成第 ${index + 1}/${chunks.size} 段…")
+                                            val bytes = withContext(Dispatchers.IO) {
+                                                requestTts(serverUrl, password, text)
+                                            }
+                                            // Each successful segment is flushed to filesDir/audio and indexed immediately.
+                                            withContext(Dispatchers.IO) {
+                                                audioRepository.saveSegment(item.id, index + 1, bytes)
+                                            }
+                                            operationController.updateProgress(index + 1, chunks.size)
+                                            operationController.updateStatus("已持久化 ${index + 1}/${chunks.size} 段")
+                                        }
+                                        withContext(Dispatchers.IO) {
+                                            audioRepository.completeGeneration(item.id)
+                                        }
+                                        operationController.updateStatus("全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库")
+                                    } catch (cancelled: CancellationException) {
+                                        contentId?.let { id ->
+                                            withContext(NonCancellable + Dispatchers.IO) {
+                                                runCatching { audioRepository.markGenerationInterrupted(id) }
+                                            }
+                                        }
+                                        operationController.updateStatus("生成已停止；此前成功保存的分段仍保留在音频库")
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        contentId?.let { id ->
+                                            withContext(Dispatchers.IO) {
+                                                runCatching { audioRepository.markGenerationFailed(id) }
+                                            }
+                                        }
+                                        operationController.updateStatus("生成中断：${error.message ?: "未知错误"}。此前成功的音频已保留")
+                                    }
+                                }
+                            }
+                        ) { Text("开始生成") }
+                        OutlinedButton(
+                            enabled = busy,
+                            onClick = {
+                                operationController.cancelGeneration()
+                                operationController.updateStatus("正在停止后续生成…")
+                            }
+                        ) { Text("停止") }
+                    }
+                    Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
+                    if (busy) {
+                        LinearProgressIndicator(
+                            progress = { if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(
+                        "每段完成后会立即保存到应用内部存储。退出应用或系统清理缓存不会删除已保存音频。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                OrbitScreen.LIBRARY -> {
+                    Text("本地音频库", style = MaterialTheme.typography.titleLarge)
+                    if (audioItems.isEmpty()) {
+                        Text("这里还没有音频。先粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。")
+                        Button(onClick = { screen = OrbitScreen.GENERATE }) { Text("创建第一篇朗读") }
+                    } else {
+                        audioItems.forEach { item ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall)
+                                    Text("分段：${item.completedSegments}/${item.totalSegments} · ${statusLabel(item.status)}")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = {
+                                            selectedItemId = item.id
+                                            screen = OrbitScreen.DETAIL
+                                        }) { Text("查看分段") }
+                                        OutlinedButton(
+                                            onClick = { deleteTarget = item },
+                                            enabled = !busy
+                                        ) { Text("删除") }
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+
+                OrbitScreen.DETAIL -> {
+                    if (selectedItem == null) {
+                        Text("找不到这篇音频记录，可能已被删除。")
+                        Button(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
+                    } else {
+                        Text(selectedItem.title, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "${formatTime(selectedItem.createdAt)} · ${selectedItem.completedSegments}/${selectedItem.totalSegments} 段 · ${statusLabel(selectedItem.status)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (selectedSegments.isEmpty()) {
+                            Text("尚无成功保存的音频分段。")
+                        } else {
+                            selectedSegments.forEach { segment ->
+                                val segmentLabel = "第 ${segment.segmentIndex} 段"
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(segmentLabel, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            when (segment.status) {
+                                                AudioSegmentStatus.PENDING -> "等待生成"
+                                                AudioSegmentStatus.COMPLETED -> "已保存 · ${formatBytes(segment.fileSizeBytes)}"
+                                                AudioSegmentStatus.FAILED -> "生成失败"
+                                                AudioSegmentStatus.INTERRUPTED -> "生成中断"
+                                                AudioSegmentStatus.MISSING -> "文件缺失，无法播放"
+                                                else -> "不可用"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                enabled = segment.status == AudioSegmentStatus.COMPLETED,
+                                                onClick = {
+                                                    scope.launch {
+                                                        val file = withContext(Dispatchers.IO) {
+                                                            audioRepository.resolvePlayableFile(segment)
+                                                        }
+                                                        if (file == null) {
+                                                            status = "音频文件不存在或校验失败，请检查音频库"
+                                                        } else {
+                                                            playAudio(file, segment.segmentIndex, player) { player = it }
+                                                                .onSuccess { status = "正在播放第 ${segment.segmentIndex} 段" }
+                                                                .onFailure { status = "播放失败：${it.message}" }
+                                                        }
+                                                    }
+                                                }
+                                            ) { Text("播放") }
+                                            OutlinedButton(
+                                                enabled = segment.status == AudioSegmentStatus.COMPLETED,
+                                                onClick = {
+                                                    scope.launch {
+                                                        val file = withContext(Dispatchers.IO) {
+                                                            audioRepository.resolvePlayableFile(segment)
+                                                        }
+                                                        if (file == null) {
+                                                            status = "音频文件不存在，无法导出"
+                                                        } else {
+                                                            val name = "ORBIT-VOICE-${selectedItem.id.take(8)}-${segment.segmentIndex}-${System.currentTimeMillis()}.mp3"
+                                                            val uri = runCatching {
+                                                                withContext(Dispatchers.IO) { saveMp3(context, file, name) }
+                                                            }.getOrNull()
+                                                            status = if (uri != null) "已导出到手机 Downloads：$name" else "导出失败"
+                                                        }
+                                                    }
+                                                }
+                                            ) { Text("导出 MP3") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text(status, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = { deleteTarget = selectedItem },
+                            enabled = !busy
+                        ) { Text("删除这篇音频") }
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("提示：免费模型可能限流或暂时不可用；生成失败不会删除此前成功的音频。")
+            Text("提示：免费模型可能限流或暂时不可用；已成功保存的音频不会因后续分段失败而删除。")
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { player?.release(); player = null; currentJob?.cancel() }
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除这篇音频？") },
+            text = { Text("「${deleteTarget?.title}」及其全部 MP3 分段将从本机删除。此操作不可撤销。") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val target = deleteTarget ?: return@TextButton
+                    operationController.runExclusive(scope) {
+                        try {
+                            if (selectedItemId == target.id) {
+                                player?.release()
+                                player = null
+                            }
+                            withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
+                            if (selectedItemId == target.id) {
+                                selectedItemId = null
+                                screen = OrbitScreen.LIBRARY
+                            }
+                            status = "音频及其分段已删除"
+                        } catch (error: Exception) {
+                            status = "删除失败：${error.message ?: "请重试"}"
+                        } finally {
+                            deleteTarget = null
+                        }
+                    }
+                }) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            }
+        )
     }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+}
+
+private fun playAudio(
+    file: File,
+    segmentIndex: Int,
+    previousPlayer: MediaPlayer?,
+    onPlayerChanged: (MediaPlayer?) -> Unit
+): Result<Unit> = runCatching {
+    previousPlayer?.release()
+    val mediaPlayer = MediaPlayer()
+    onPlayerChanged(mediaPlayer)
+    mediaPlayer.setDataSource(file.absolutePath)
+    mediaPlayer.setOnPreparedListener { prepared -> prepared.start() }
+    mediaPlayer.setOnCompletionListener { completed ->
+        completed.release()
+        onPlayerChanged(null)
+    }
+    mediaPlayer.setOnErrorListener { failed, _, _ ->
+        failed.release()
+        onPlayerChanged(null)
+        true
+    }
+    mediaPlayer.prepareAsync()
 }
 
 private fun authenticate(base: String, password: String): AuthResult {
@@ -356,6 +571,10 @@ private fun authenticate(base: String, password: String): AuthResult {
     }
 }
 
+/**
+ * Keeps the existing Worker request path, JSON body, and password header.
+ * The response type and MPEG frame signature are checked before any .mp3 file is written.
+ */
 private fun requestTts(base: String, password: String, text: String): ByteArray {
     val body = JSONObject().put("text", text).toString()
         .toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -366,7 +585,15 @@ private fun requestTts(base: String, password: String, text: String): ByteArray 
             val detail = response.body?.string()?.take(500) ?: "HTTP ${response.code}"
             throw IllegalStateException(detail)
         }
-        return response.body?.bytes() ?: throw IllegalStateException("服务端返回空音频")
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if (contentType.contains("json") || contentType.startsWith("text/")) {
+            throw IllegalStateException("服务端返回了非音频内容（$contentType）")
+        }
+        val bytes = response.body?.bytes() ?: throw IllegalStateException("服务端返回空音频")
+        if (!AudioFileStore.isValidMp3(bytes)) {
+            throw IllegalStateException("服务端响应未通过 MP3 数据校验")
+        }
+        return bytes
     }
 }
 
@@ -376,6 +603,7 @@ private fun normalizeBase(value: String): String {
     return clean
 }
 
+// Text segmentation is intentionally unchanged from the validated P0-1 implementation.
 private fun splitText(source: String, maxChars: Int): List<String> {
     val normalized = source.replace("\r\n", "\n").trim()
     if (normalized.isEmpty()) return emptyList()
@@ -403,10 +631,36 @@ private fun saveMp3(context: Context, file: File, name: String): Uri? {
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
-        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ORBIT-VOICE")
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ORBIT-VOICE")
+        }
     }
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-    resolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output) } }
-        ?: return null
+    try {
+        resolver.openOutputStream(uri)?.use { output ->
+            file.inputStream().use { it.copyTo(output) }
+        } ?: run {
+            resolver.delete(uri, null, null)
+            return null
+        }
+    } catch (error: Exception) {
+        resolver.delete(uri, null, null)
+        throw error
+    }
     return uri
+}
+
+private fun formatTime(timestamp: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
+
+private fun formatBytes(bytes: Long): String =
+    if (bytes < 1024L) "$bytes B" else String.format("%.1f KB", bytes / 1024.0)
+
+private fun statusLabel(status: String): String = when (status) {
+    AudioItemStatus.GENERATING -> "生成中"
+    AudioItemStatus.COMPLETED -> "已完成"
+    AudioItemStatus.PARTIAL -> "部分完成"
+    AudioItemStatus.INTERRUPTED -> "已中断"
+    AudioItemStatus.FAILED -> "失败"
+    else -> status
 }

@@ -1,0 +1,99 @@
+package com.orbit.voice
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface AudioDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertItem(item: AudioItemEntity)
+
+    @Update
+    suspend fun updateItem(item: AudioItemEntity)
+
+    @Query("SELECT * FROM audio_items WHERE id = :id LIMIT 1")
+    suspend fun getItem(id: String): AudioItemEntity?
+
+    @Query("SELECT * FROM audio_items ORDER BY updatedAt DESC, createdAt DESC")
+    suspend fun getAllItems(): List<AudioItemEntity>
+
+    @Query("SELECT * FROM audio_items ORDER BY updatedAt DESC, createdAt DESC")
+    fun observeItems(): Flow<List<AudioItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSegment(segment: AudioSegmentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSegments(segments: List<AudioSegmentEntity>)
+
+    @Query("UPDATE audio_segments SET status = :newStatus WHERE audioItemId = :audioItemId AND status = :pendingStatus")
+    suspend fun updatePendingSegmentStatuses(audioItemId: String, pendingStatus: String, newStatus: String)
+
+    @Update
+    suspend fun updateSegment(segment: AudioSegmentEntity)
+
+    @Query("SELECT * FROM audio_segments WHERE audioItemId = :audioItemId ORDER BY segmentIndex ASC")
+    suspend fun getSegments(audioItemId: String): List<AudioSegmentEntity>
+
+    @Query("SELECT * FROM audio_segments WHERE audioItemId = :audioItemId ORDER BY segmentIndex ASC")
+    fun observeSegments(audioItemId: String): Flow<List<AudioSegmentEntity>>
+
+    @Query("SELECT * FROM audio_segments WHERE audioItemId = :audioItemId AND segmentIndex = :segmentIndex LIMIT 1")
+    suspend fun getSegment(audioItemId: String, segmentIndex: Int): AudioSegmentEntity?
+
+    @Query("SELECT COUNT(*) FROM audio_segments WHERE audioItemId = :audioItemId AND status = :status")
+    suspend fun countSegments(audioItemId: String, status: String): Int
+
+    @Query("DELETE FROM audio_items WHERE id = :id")
+    suspend fun deleteItemById(id: String)
+}
+
+@Database(
+    entities = [AudioItemEntity::class, AudioSegmentEntity::class],
+    version = 2,
+    exportSchema = true
+)
+abstract class AudioDatabase : RoomDatabase() {
+    abstract fun audioDao(): AudioDao
+
+    companion object {
+        const val DATABASE_NAME = "orbit_audio.db"
+
+        /**
+         * Version 1 already contained the item and segment tables. Version 2 adds
+         * the index used by the library's updatedAt ordering. Existing rows survive.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_audio_items_updatedAt ON audio_items(updatedAt)"
+                )
+            }
+        }
+
+        @Volatile
+        private var instance: AudioDatabase? = null
+
+        fun getInstance(context: Context): AudioDatabase =
+            instance ?: synchronized(this) {
+                instance ?: newDatabase(context.applicationContext, DATABASE_NAME).also {
+                    instance = it
+                }
+            }
+
+        fun newDatabase(context: Context, databaseName: String): AudioDatabase =
+            Room.databaseBuilder(context, AudioDatabase::class.java, databaseName)
+                .addMigrations(MIGRATION_1_2)
+                .build()
+    }
+}
