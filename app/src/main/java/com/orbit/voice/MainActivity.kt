@@ -301,7 +301,6 @@ private fun OrbitVoiceApp() {
                                     .firstOrNull { it.isNotEmpty() }?.take(60) ?: "未命名朗读"
                                 progress = 0
                                 totalProgress = chunks.size
-                                busy = true
                                 operationController.startGeneration(scope) {
                                     var contentId: String? = null
                                     try {
