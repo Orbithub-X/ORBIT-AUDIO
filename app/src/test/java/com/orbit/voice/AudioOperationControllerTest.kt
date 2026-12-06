@@ -197,4 +197,82 @@ class AudioOperationControllerTest {
         runCurrent()
         assertEquals(listOf(1), persistedSegments)
     }
+    @Test
+    fun twoActivityControllersShareCoordinatorAndRecoveryWaitsForGenerationCleanup() = runTest {
+        val coordinator = AudioOperationCoordinator(backgroundScope)
+        val oldController = AudioOperationController(coordinator)
+        val recreatedController = AudioOperationController(coordinator)
+        val entered = CompletableDeferred<Unit>()
+        val cleanup = CompletableDeferred<Unit>()
+        var tempFileDeleted = false
+        assertTrue(oldController.startGeneration(backgroundScope) {
+            try {
+                entered.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            } finally {
+                withContext(NonCancellable) { cleanup.await() }
+            }
+        })
+        runCurrent()
+        entered.await()
+        oldController.cancelGeneration()
+        runCurrent()
+        val recovery = recreatedController.requestReconcile { tempFileDeleted = true }
+        assertNotNull(recovery)
+        runCurrent()
+        assertTrue(recreatedController.busy.value)
+        assertFalse(tempFileDeleted)
+        assertFalse(recreatedController.startGeneration(backgroundScope) {})
+        cleanup.complete(Unit)
+        runCurrent()
+        recovery?.join()
+        assertTrue(tempFileDeleted)
+        assertFalse(recreatedController.busy.value)
+    }
+
+    @Test
+    fun repeatedRecoveryRequestsCoalesceAndWaitForDeletion() = runTest {
+        val coordinator = AudioOperationCoordinator(backgroundScope)
+        val deleteController = AudioOperationController(coordinator)
+        val newActivityController = AudioOperationController(coordinator)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var fileExists = true
+        var rowExists = true
+        var recoverySawConsistentState = false
+        val deletion = deleteController.runExclusive(backgroundScope) {
+            entered.complete(Unit)
+            release.await()
+            fileExists = false
+            rowExists = false
+        }
+        runCurrent()
+        entered.await()
+        val recovery = newActivityController.requestReconcile {
+            recoverySawConsistentState = !fileExists && !rowExists
+        }
+        val duplicate = deleteController.requestReconcile { error("duplicate recovery executed") }
+        assertTrue(recovery === duplicate)
+        runCurrent()
+        assertFalse(recoverySawConsistentState)
+        assertTrue(fileExists && rowExists)
+        release.complete(Unit)
+        runCurrent()
+        deletion?.join()
+        recovery?.join()
+        assertTrue(recoverySawConsistentState)
+        assertFalse(deleteController.busy.value)
+    }
+
+    @Test
+    fun cancelledParentBeforeLazyJobStartsDoesNotLeaveBusySet() = runTest {
+        val parent = kotlinx.coroutines.Job().apply { cancel() }
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val cancelledScope = kotlinx.coroutines.CoroutineScope(parent + dispatcher)
+        val controller = AudioOperationController(cancelledScope)
+        assertTrue(controller.startGeneration(cancelledScope) {})
+        runCurrent()
+        assertFalse(controller.busy.value)
+    }
 }
+

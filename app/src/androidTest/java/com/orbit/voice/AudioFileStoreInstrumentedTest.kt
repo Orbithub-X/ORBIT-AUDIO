@@ -78,6 +78,38 @@ class AudioFileStoreInstrumentedTest {
         blocker.delete()
     }
 
+    @Test
+    fun separateStoreInstancesForSameDirectoryShareTemporaryFileLock() {
+        val first = AudioFileStore(context)
+        val second = AudioFileStore(context)
+        val directory = java.io.File(context.filesDir, "audio/shared-lock-test").apply { mkdirs() }
+        val part = java.io.File(directory, ".segment_0001.mp3.test.part").apply { writeText("partial") }
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val cleanupDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val writer = Thread {
+            first.withDirectoryLockForTest {
+                entered.countDown()
+                release.await()
+            }
+        }
+        writer.start()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val cleaner = Thread { second.cleanupTemporaryFiles(); cleanupDone.set(true) }
+        cleaner.start()
+        try {
+            assertFalse(cleanupDone.get())
+            assertTrue(part.exists())
+        } finally {
+            release.countDown()
+        }
+        writer.join(5000)
+        cleaner.join(5000)
+        assertTrue(cleanupDone.get())
+        assertFalse(part.exists())
+        first.deleteContent("shared-lock-test")
+    }
+
     private fun validMp3(): ByteArray = byteArrayOf(
         0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64
     ) + ByteArray(512) { it.toByte() }

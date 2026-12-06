@@ -130,6 +130,36 @@ class AudioRepositoryInstrumentedTest {
         }
     }
 
+    @Test
+    fun coordinatorPreventsRecoveryFromRacingRepositoryDeletion() = runBlocking {
+        withRepository("audio-repository-coordinated-delete.db") { _, store, repository ->
+            val item = repository.createItem("删除恢复互斥", 1)
+            val segment = repository.saveSegment(item.id, 1, validMp3())
+            val scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
+            )
+            val controller = AudioOperationController(AudioOperationCoordinator(scope))
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val deletion = controller.runExclusive(scope) {
+                entered.complete(Unit)
+                release.await()
+                repository.deleteItem(item.id)
+            }
+            entered.await()
+            val recovery = controller.requestReconcile { repository.reconcile() }
+            assertNotNull(recovery)
+            assertTrue(store.resolveRelativePath(segment.relativePath).isFile)
+            assertNotNull(repository.getItem(item.id))
+            release.complete(Unit)
+            deletion?.join()
+            recovery?.join()
+            assertFalse(store.resolveRelativePath(segment.relativePath).exists())
+            assertEquals(null, repository.getItem(item.id))
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     private suspend fun withRepository(
         name: String,
         block: suspend (AudioDatabase, AudioFileStore, AudioRepository) -> Unit
