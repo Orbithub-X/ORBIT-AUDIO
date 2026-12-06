@@ -35,6 +35,31 @@ class AudioRepositoryInstrumentedTest {
     }
 
     @Test
+    fun cancellationMarksPendingSegmentsInterruptedAndPreservesCompletedAudio() = runBlocking {
+        withRepository("audio-repository-cancel.db") { _, store, repository ->
+            val item = repository.createItem("取消后保留已完成分段", 3)
+            val saved = repository.saveSegment(item.id, 1, validMp3())
+
+            repository.markGenerationInterrupted(item.id)
+
+            val refreshed = repository.getItem(item.id)
+            assertEquals(AudioItemStatus.PARTIAL, refreshed?.status)
+            assertEquals(1, refreshed?.completedSegments)
+            val segments = repository.getSegments(item.id)
+            assertEquals(
+                listOf(
+                    AudioSegmentStatus.COMPLETED,
+                    AudioSegmentStatus.INTERRUPTED,
+                    AudioSegmentStatus.INTERRUPTED
+                ),
+                segments.map { it.status }
+            )
+            assertTrue(store.resolveRelativePath(saved.relativePath).isFile)
+            assertTrue(repository.resolvePlayableFile(segments.first())?.isFile == true)
+        }
+    }
+
+    @Test
     fun reconcileRecoversFileWrittenBeforeDatabaseInsert() = runBlocking {
         withRepository("audio-repository-recovery.db") { _, store, repository ->
             val item = repository.createItem("崩溃恢复", 2)

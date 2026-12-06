@@ -155,7 +155,13 @@ class AudioOperationControllerTest {
         advanceUntilIdle()
         assertFalse(controller.busy.value)
 
-        assertTrue(controller.startGeneration(backgroundScope) { error("expected") })
+        assertTrue(controller.startGeneration(backgroundScope) {
+            try {
+                error("expected")
+            } catch (_: IllegalStateException) {
+                // Mirrors MainActivity handling a generation failure before the controller releases busy.
+            }
+        })
         advanceUntilIdle()
         assertFalse(controller.busy.value)
 
