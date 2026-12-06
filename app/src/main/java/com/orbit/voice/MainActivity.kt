@@ -24,7 +24,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -77,9 +76,9 @@ private fun OrbitVoiceApp() {
     var article by remember { mutableStateOf("") }
     var chunkSize by remember { mutableStateOf("1800") }
     var status by remember { mutableStateOf("正在读取本地配置…") }
-    var busy by remember { mutableStateOf(false) }
+    val operationController = remember { AudioOperationController() }
+    val busy by operationController.busy.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
-    var currentJob by remember { mutableStateOf<Job?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var totalProgress by remember { mutableIntStateOf(0) }
@@ -303,7 +302,7 @@ private fun OrbitVoiceApp() {
                                 progress = 0
                                 totalProgress = chunks.size
                                 busy = true
-                                currentJob = scope.launch {
+                                operationController.startGeneration(scope) {
                                     var contentId: String? = null
                                     try {
                                         val item = withContext(Dispatchers.IO) {
@@ -315,7 +314,6 @@ private fun OrbitVoiceApp() {
                                         status = "已创建音频记录，开始逐段生成…"
 
                                         chunks.forEachIndexed { index, text ->
-                                            if (!busy) throw CancellationException("用户停止生成")
                                             status = "正在生成第 ${index + 1}/${chunks.size} 段…"
                                             val bytes = withContext(Dispatchers.IO) {
                                                 requestTts(serverUrl, password, text)
@@ -346,9 +344,6 @@ private fun OrbitVoiceApp() {
                                             }
                                         }
                                         status = "生成中断：${error.message ?: "未知错误"}。此前成功的音频已保留"
-                                    } finally {
-                                        busy = false
-                                        currentJob = null
                                     }
                                 }
                             }
@@ -356,8 +351,7 @@ private fun OrbitVoiceApp() {
                         OutlinedButton(
                             enabled = busy,
                             onClick = {
-                                busy = false
-                                currentJob?.cancel()
+                                operationController.cancelGeneration()
                                 status = "正在停止后续生成…"
                             }
                         ) { Text("停止") }
@@ -501,7 +495,7 @@ private fun OrbitVoiceApp() {
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     val target = deleteTarget ?: return@TextButton
-                    scope.launch {
+                    operationController.runExclusive(scope) {
                         try {
                             if (selectedItemId == target.id) {
                                 player?.release()
@@ -531,7 +525,7 @@ private fun OrbitVoiceApp() {
         onDispose {
             player?.release()
             player = null
-            currentJob?.cancel()
+            operationController.cancelGeneration()
         }
     }
 }
