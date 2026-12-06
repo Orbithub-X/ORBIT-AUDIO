@@ -561,9 +561,7 @@ private fun OrbitVoiceApp() {
                         try {
                             val controller = mediaController
                                 ?: throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
-                            if (PlaybackStateRules.articleIdFromMediaId(controller.currentMediaItem?.mediaId) == target.id) {
-                                controller.stop()
-                                controller.clearMediaItems()
+                            if (PlaybackCoordinator.clearIfPlayingArticle(controller, target.id)) {
                                 playbackSnapshot = readPlaybackSnapshot(controller)
                             }
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
