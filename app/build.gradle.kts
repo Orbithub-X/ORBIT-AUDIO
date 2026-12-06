@@ -5,17 +5,38 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+
 android {
     namespace = "com.orbit.voice"
     compileSdk = 35
 
+    signingConfigs {
+        create("release") {
+            storeType = "pkcs12"
+            storeFile = file(releaseKeystorePath ?: "")
+            storePassword = releaseKeystorePassword ?: ""
+            keyPassword = releaseKeystorePassword ?: ""
+            keyAlias = releaseKeyAlias ?: ""
+        }
+    }
+
     defaultConfig {
-        applicationId = "com.orbit.voice"
+        applicationId = "com.orbit.audio"
         minSdk = 26
         targetSdk = 35
         versionCode = 3
         versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
+        }
     }
 
     buildFeatures { compose = true }
@@ -24,6 +45,42 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+val verifyReleaseSigningConfiguration by tasks.registering {
+    group = "verification"
+    description = "Fails closed when the fixed Release signing configuration is missing or invalid."
+
+    doLast {
+        val missing = buildList {
+            if (releaseKeystorePath.isNullOrBlank()) add("ANDROID_KEYSTORE_PATH")
+            if (releaseKeystorePassword.isNullOrBlank()) add("ANDROID_KEYSTORE_PASSWORD")
+            if (releaseKeyAlias.isNullOrBlank()) add("ANDROID_KEY_ALIAS")
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Release signing configuration is missing required environment variable(s): ${missing.joinToString()}. " +
+                    "Debug builds do not require these variables."
+            )
+        }
+
+        val keystore = file(requireNotNull(releaseKeystorePath))
+        if (!keystore.isFile || keystore.length() == 0L) {
+            throw GradleException("Release signing Keystore path is missing, not a regular file, or empty.")
+        }
+        if (releaseKeyAlias != "orbit-audio-release") {
+            throw GradleException("Release signing Alias does not match the configured ORBIT AUDIO release Alias.")
+        }
+    }
+}
+
+// AGP wires assembleRelease through preReleaseBuild. Attach validation to that
+// lifecycle task so every Release build validates before packaging/signing,
+// while assembleDebug remains independent of Release credentials.
+tasks.configureEach {
+    if (name == "preReleaseBuild") {
+        dependsOn(verifyReleaseSigningConfiguration)
+    }
 }
 
 dependencies {
