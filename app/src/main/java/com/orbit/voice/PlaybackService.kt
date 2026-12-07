@@ -108,19 +108,14 @@ class PlaybackService : MediaSessionService() {
         checkpointJob?.cancel()
         checkpointJob = null
         serviceScope.cancel()
-        player?.also {
-            it.removeListener(progressListener)
-            player = null
-        }
+        val ownedPlayer = player
+        player = null
+        ownedPlayer?.removeListener(progressListener)
         mediaSession?.also {
             mediaSession = null
             it.release()
         }
-        player?.also {
-            player = null
-            it.release()
-        }
-        // If player was detached above, retain a local reference for release.
+        ownedPlayer?.release()
         super.onDestroy()
     }
 }
