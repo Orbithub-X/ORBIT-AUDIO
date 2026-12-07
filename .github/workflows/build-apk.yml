@@ -207,11 +207,11 @@ jobs:
           lines = source.read_text(errors="replace").splitlines()
 
           target = "missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain"
-          timestamp_re = re.compile(r"^(\\d{2})-(\\d{2})\\s+(\\d{2}):(\\d{2}):(\\d{2})\\.(\\d{3})")
+          timestamp_re = re.compile(r"^(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})")
           threadtime_re = re.compile(
-              r"^\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\s+(\\d+)\\s+(\\d+)\\s+([VDIWEF])\\s+([^:]+):"
+              r"^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+([^:]+):"
           )
-          zygote_process_re = re.compile(r"Process\\s+(\\d+)\\s+(?:exited|killed)", re.IGNORECASE)
+          zygote_process_re = re.compile(r"Process\s+(\d+)\s+(?:exited|killed)", re.IGNORECASE)
 
           def parse_timestamp(line):
               match = timestamp_re.match(line)
@@ -238,7 +238,7 @@ jobs:
               start_candidates = [i for i, line in enumerate(lines) if target in line]
           if not start_candidates:
               destination.write_text(
-                  "Target test marker was not present in raw Logcat; no unrelated logs were included.\\n"
+                  "Target test marker was not present in raw Logcat; no unrelated logs were included.\n"
               )
               raise SystemExit(0)
 
@@ -246,30 +246,25 @@ jobs:
           start_time = parse_timestamp(lines[start])
           if start_time is None:
               destination.write_text(
-                  "Target test marker had a missing or invalid timestamp; bounded Logcat extraction was unavailable and no raw log was uploaded.\\n"
+                  "Target test marker had a missing or invalid timestamp; bounded Logcat extraction was unavailable and no raw log was uploaded.\n"
               )
               raise SystemExit(0)
 
-          # Include at most 10 seconds before and 180 seconds after the target start.
-          # Invalid/missing timestamps are excluded (except the target marker itself);
-          # they can never extend the window or cause an unbounded scan.
+          # At most 10 seconds before and 180 seconds after target start.
+          # Missing/invalid timestamps are excluded and cannot extend the window.
           eligible = {}
           for i, line in enumerate(lines):
               stamp = parse_timestamp(line)
               if stamp is None:
                   continue
               delta = (stamp - start_time).total_seconds()
-              if delta < -10:
-                  continue
-              if delta > 180:
-                  continue
-              eligible[i] = delta
+              if -10 <= delta <= 180:
+                  eligible[i] = delta
 
           if start not in eligible:
               eligible[start] = 0.0
 
-          # Discover process IDs from the actual target TestRunner record and
-          # process-related records inside the bounded time window. No PID is fixed.
+          # Discover process IDs from actual threadtime records; never hard-code PIDs.
           process_ids = set()
           target_pid, _ = pid_and_tag(lines[start])
           if target_pid is not None:
@@ -288,12 +283,12 @@ jobs:
               r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
               r"SecureCredentialStoreInstrumentedTest|"
               r"TestRunner|INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
-              r"app_process|System\\.exit called|VM exiting|"
-              r"Zygote|Process\\s+\\d+\\s+(?:exited|killed)|"
+              r"app_process|System\.exit called|VM exiting|"
+              r"Zygote|Process\s+\d+\s+(?:exited|killed)|"
               r"ActivityManager|ActivityTaskManager|"
               r"AndroidRuntime|FATAL EXCEPTION|"
               r"AndroidKeyStore|KeyStore|keystore|"
-              r"Exception|Error|Caused by:|\\s+at\\s+",
+              r"Exception|Error|Caused by:|\s+at\s+",
               re.IGNORECASE
           )
 
@@ -303,7 +298,7 @@ jobs:
               line_pid, _ = pid_and_tag(line)
               is_related_process_event = (
                   line_pid in process_ids
-                  or any(re.search(rf"\\b{pid}\\b", line) for pid in process_ids)
+                  or any(re.search(rf"\b{pid}\b", line) for pid in process_ids)
               )
               if relevant.search(line) or is_related_process_event:
                   selected.update(
@@ -311,9 +306,8 @@ jobs:
                       if j in eligible
                   )
 
-          # Always include target start; keep chronological order.
           selected.add(start)
-                    def redact(value):
+          def redact(value):
               # Apply to every emitted line, including stack frames and system logs.
               patterns = [
                   (r"(?i)\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret)\b(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]"),
