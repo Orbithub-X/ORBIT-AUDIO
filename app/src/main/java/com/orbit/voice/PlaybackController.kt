@@ -100,6 +100,12 @@ class PlaybackController(
     fun seekToPrevious() = withController { it.seekToPreviousMediaItem() }
     fun clearQueue() = withController { it.stop(); it.clearMediaItems() }
 
+    suspend fun clearIfPlayingArticleAndAwait(articleId: String): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            val controller = _mediaController.value ?: return@withContext false
+            PlaybackCoordinator.clearIfPlayingArticleAndAwait(controller, articleId)
+        }
+
     fun setPlaybackSpeed(speed: Float) {
         require(PlaybackStateRules.isSupportedSpeed(speed))
         withController { it.setPlaybackParameters(PlaybackParameters(speed)) }
