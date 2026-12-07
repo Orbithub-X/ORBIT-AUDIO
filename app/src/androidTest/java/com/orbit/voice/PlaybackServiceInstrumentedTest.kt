@@ -1,5 +1,9 @@
 package com.orbit.voice
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -48,6 +52,15 @@ class PlaybackServiceInstrumentedTest {
             return controller
         }
 
+        val notificationPermissionWasGranted = android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.revokeRuntimePermission(
+                context.packageName,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+
         try {
             var controller = connect()
             assertTrue(onMain {
@@ -61,6 +74,14 @@ class PlaybackServiceInstrumentedTest {
                     MediaItem.Builder()
                         .setMediaId(PlaybackStateRules.mediaId("article-test", 2))
                         .setUri(Uri.fromFile(audioFile))
+                        .setMediaMetadata(
+                            androidx.media3.common.MediaMetadata.Builder()
+                                .setTitle("ORBIT QA media notification test")
+                                .setDisplayTitle("ORBIT QA media notification test")
+                                .setArtist("ORBIT AUDIO")
+                                .setIsPlayable(true)
+                                .build()
+                        )
                         .build()
                 )
                 controller.prepare()
@@ -74,6 +95,11 @@ class PlaybackServiceInstrumentedTest {
                         controller.duration > 0L &&
                         controller.isPlaying
                 }
+            )
+
+            assertTrue(
+                "MediaSessionService must publish a transport notification even when ordinary notifications are denied",
+                awaitMediaNotification(context, "ORBIT QA media notification test")
             )
 
             onMain { controller.pause() }
@@ -118,7 +144,52 @@ class PlaybackServiceInstrumentedTest {
         } finally {
             releaseCurrentController?.invoke()
             audioFile.delete()
+            if (notificationPermissionWasGranted) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                    context.packageName,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
         }
+    }
+
+    @Test
+    fun manifestDeclaresNotificationPermissionAndPlatformGrantCanBeToggled() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        assertTrue(packageInfo.requestedPermissions.orEmpty().contains(Manifest.permission.POST_NOTIFICATIONS))
+
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val originallyGranted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        try {
+            automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
+            automation.revokeRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
+        } finally {
+            if (originallyGranted) automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun awaitMediaNotification(context: Context, expectedTitle: String): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val deadline = SystemClock.uptimeMillis() + 10_000L
+        while (SystemClock.uptimeMillis() < deadline) {
+            val found = manager.activeNotifications.any { entry ->
+                val notification = entry.notification
+                notification.category == Notification.CATEGORY_TRANSPORT &&
+                    notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+                        ?.contains(expectedTitle) == true
+            }
+            if (found) return true
+            SystemClock.sleep(100L)
+        }
+        return false
     }
 
     private fun awaitControllerState(
