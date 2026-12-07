@@ -158,4 +158,111 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           emulator-boot-timeout: 1200
           disable-animations: true
-          script: gradle --no-daemon connectedDebugAndroidTest
+          script: |
+            set +e
+            adb logcat -c
+            adb logcat -v threadtime > "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" 2>&1 &
+            LOGCAT_PID=$!
+            gradle --no-daemon connectedDebugAndroidTest
+            TEST_EXIT_CODE=$?
+            kill "$LOGCAT_PID" 2>/dev/null || true
+            wait "$LOGCAT_PID" 2>/dev/null || true
+            exit "$TEST_EXIT_CODE"
+
+      - name: Collect Instrumentation diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIAG_DIR="$RUNNER_TEMP/orbit-instrumentation-diagnostics"
+          mkdir -p "$DIAG_DIR"
+
+          if [ -d app/build/outputs/androidTest-results/connected ]; then
+            mkdir -p "$DIAG_DIR/junit-xml"
+            cp -R app/build/outputs/androidTest-results/connected/. "$DIAG_DIR/junit-xml/"
+          fi
+
+          if [ -d app/build/reports/androidTests/connected ]; then
+            mkdir -p "$DIAG_DIR/html-report"
+            cp -R app/build/reports/androidTests/connected/. "$DIAG_DIR/html-report/"
+          fi
+
+          if [ -f "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" ]; then
+            python3 - "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" "$DIAG_DIR/instrumentation-logcat-filtered.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          source = Path(sys.argv[1])
+          destination = Path(sys.argv[2])
+          lines = source.read_text(errors="replace").splitlines()
+          kept = []
+
+          def redact(value):
+              value = re.sub(
+                  r"(?i)\\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|secret)\\b(\\s*[:=]\\s*)[^\\s,;]+",
+                  r"\\1\\2[REDACTED]",
+                  value,
+              )
+              value = re.sub(r"(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]", value)
+              value = re.sub(
+                  r"(?i)([?&](?:token|key|password|secret|auth|code)=)[^&\\s]+",
+                  r"\\1[REDACTED]",
+                  value,
+              )
+              return value
+
+          i = 0
+          while i < len(lines):
+              line = lines[i]
+              if "FATAL EXCEPTION" in line and "AndroidRuntime" in line:
+                  block = [line]
+                  j = i + 1
+                  while j < len(lines) and "AndroidRuntime" in lines[j]:
+                      block.append(lines[j])
+                      j += 1
+                  joined = "\\n".join(block)
+                  if "com.orbit.audio.debug" in joined or "com.orbit.audio.debug.test" in joined:
+                      kept.extend(redact(item) for item in block)
+                      kept.append("")
+                  i = max(j, i + 1)
+                  continue
+
+              if (
+                  ("TestRunner" in line or "Instrumentation" in line)
+                  and (
+                      "PlaybackServiceInstrumentedTest" in line
+                      or "INSTRUMENTATION_FAILED" in line
+                      or "INSTRUMENTATION_STATUS_CODE" in line
+                  )
+              ):
+                  kept.append(redact(line))
+              i += 1
+
+          if kept:
+              destination.write_text("\\n".join(kept) + "\\n")
+          else:
+              destination.write_text(
+                  "No matching app-process fatal exception or targeted instrumentation status lines were found.\\n"
+              )
+          PY
+          fi
+
+          cat > "$DIAG_DIR/README.txt" <<'EOF'
+          ORBIT AUDIO Instrumentation diagnostics
+          - JUnit XML: copied from Gradle connected Android test results when generated.
+          - HTML report: copied from Gradle connected Android test reports when generated.
+          - Logcat: only app-process AndroidRuntime fatal-exception blocks matching the QA app package,
+            plus targeted TestRunner/Instrumentation status lines.
+          - Raw device logcat is not included in this artifact.
+          - Common credential/token patterns are redacted before upload.
+          EOF
+
+      - name: Upload Instrumentation diagnostic artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ORBIT-VOICE-Instrumentation-Diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-instrumentation-diagnostics/
+          if-no-files-found: error
+          retention-days: 7
