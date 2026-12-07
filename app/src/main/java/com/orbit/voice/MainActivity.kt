@@ -585,10 +585,10 @@ private fun OrbitVoiceApp() {
                     val target = deleteTarget ?: return@TextButton
                     operationController.runExclusive(scope) {
                         try {
-                            val controller = mediaController
-                                ?: throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
-                            // Do not delete the backing file until MediaController has
-                            // observed the empty timeline and IDLE state after clearMediaItems().
+                            if (mediaController == null) {
+                                throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
+                            }
+                            // Detach matching service media before deleting its backing files.
                             playbackController.clearIfPlayingArticleAndAwait(target.id)
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
                             if (selectedItemId == target.id) {
