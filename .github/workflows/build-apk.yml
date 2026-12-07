@@ -250,7 +250,19 @@ jobs:
                   end = i - 1
                   break
 
-          window = list(range(start, end + 1))
+          window_start = start
+          for i in range(start - 1, -1, -1):
+              stamp = parsed_times[i]
+              if stamp is None:
+                  continue
+              seconds_before = start_time - stamp
+              if seconds_before < 0:
+                  seconds_before += 366 * 24 * 60 * 60
+              if seconds_before > 10:
+                  break
+              window_start = i
+
+          window = list(range(window_start, end + 1))
           relevant = re.compile(
               r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
               r"SecureCredentialStoreInstrumentedTest|"
@@ -267,7 +279,7 @@ jobs:
           selected = set()
           for i in window:
               if relevant.search(lines[i]):
-                  selected.update(range(max(start, i - 2), min(end, i + 2) + 1))
+                  selected.update(range(max(window_start, i - 2), min(end, i + 2) + 1))
 
           # Always retain the target start marker and preserve chronological order.
           selected.add(start)
