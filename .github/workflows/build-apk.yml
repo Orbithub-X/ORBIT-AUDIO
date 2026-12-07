@@ -258,6 +258,11 @@ jobs:
               if stamp is None:
                   continue
               delta = (stamp - start_time).total_seconds()
+              # Logcat omits the year; normalize a Dec/Jan year rollover.
+              if delta < -43200:
+                  delta += 366 * 24 * 60 * 60
+              elif delta > 43200:
+                  delta -= 366 * 24 * 60 * 60
               if -10 <= delta <= 180:
                   eligible[i] = delta
 
