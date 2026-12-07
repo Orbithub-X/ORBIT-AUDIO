@@ -157,11 +157,23 @@ jobs:
           emulator-boot-timeout: 1200
           disable-animations: true
           script: |
-            set +e
+            set -euo pipefail
+            # Install both APKs before preparing the runtime-permission state.
+            # Revoking POST_NOTIFICATIONS after Instrumentation starts kills the
+            # target app process and therefore terminates AndroidJUnitRunner.
+            gradle --no-daemon installDebug installDebugAndroidTest
+            if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]; then
+              adb shell pm revoke com.orbit.audio.debug android.permission.POST_NOTIFICATIONS
+              permission_state="$(adb shell pm check-permission com.orbit.audio.debug android.permission.POST_NOTIFICATIONS | tr -d '\r')"
+              test "$permission_state" = "denied"
+              echo "Prepared POST_NOTIFICATIONS=denied before starting Instrumentation."
+            fi
+
             adb logcat -c
             adb logcat -v threadtime > "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" 2>&1 &
             LOGCAT_PID=$!
-            gradle --no-daemon connectedDebugAndroidTest
+            set +e
+            gradle --no-daemon connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest
             TEST_EXIT_CODE=$?
             kill "$LOGCAT_PID" 2>/dev/null || true
             wait "$LOGCAT_PID" 2>/dev/null || true
