@@ -3,6 +3,8 @@ package com.orbit.voice
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -41,6 +43,18 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             checkpointProgress()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e("ORBIT_PLAYBACK", "Segment playback failed; attempting the next queued segment", error)
+            val activePlayer = player ?: return
+            if (activePlayer.hasNextMediaItem()) {
+                activePlayer.seekToNextMediaItem()
+                activePlayer.prepare()
+                activePlayer.play()
+            } else {
+                activePlayer.stop()
+            }
         }
     }
 
