@@ -27,6 +27,8 @@ class PlaybackService : MediaSessionService() {
             setHandleAudioBecomingNoisy(true)
         }
         player = exoPlayer
+        // Keep Media3's default notification provider and foreground lifecycle.
+        // Media3 mirrors the ExoPlayer state into MediaSession automatically.
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
 
