@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
+// Keep the denied-state playback assertion ahead of the permission-grant test.
 class PlaybackServiceInstrumentedTest {
     @Test
     fun a_servicePlaysPausesResumesChangesSpeedAndClearsFileBeforeDeletion() {
