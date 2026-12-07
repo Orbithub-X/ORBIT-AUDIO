@@ -18,6 +18,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -150,6 +152,27 @@ class PlaybackServiceInstrumentedTest {
                     Manifest.permission.POST_NOTIFICATIONS
                 )
             }
+        }
+    }
+
+    @Test
+    fun playbackControllerFacadeConnectsAndDisconnectsWithoutOwningPlayer() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val playbackController = PlaybackController(
+            context,
+            PlaybackQueueFactory(app.audioRepository)
+        )
+        try {
+            withContext(Dispatchers.Main.immediate) { playbackController.connect() }
+            val connected = withTimeout(15_000L) {
+                playbackController.mediaController.first { it != null }
+            }
+            assertTrue(connected != null)
+            withContext(Dispatchers.Main.immediate) { playbackController.disconnect() }
+            assertNull(playbackController.mediaController.value)
+        } finally {
+            withContext(Dispatchers.Main.immediate) { playbackController.disconnect() }
         }
     }
 
