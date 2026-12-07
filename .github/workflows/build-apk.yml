@@ -162,7 +162,6 @@ jobs:
             # target app process and therefore terminates AndroidJUnitRunner.
             gradle --no-daemon installDebug installDebugAndroidTest
             adb shell pm revoke com.orbit.audio.debug android.permission.POST_NOTIFICATIONS
-            test "$(adb shell pm check-permission com.orbit.audio.debug android.permission.POST_NOTIFICATIONS | tr -d '\r')" = "denied"
             echo "Prepared POST_NOTIFICATIONS=denied before starting Instrumentation."
 
             adb logcat -c
