@@ -25,16 +25,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class PlaybackServiceInstrumentedTest {
     @Test
-    fun servicePlaysPausesResumesChangesSpeedAndClearsFileBeforeDeletion() {
+    fun a_servicePlaysPausesResumesChangesSpeedAndClearsFileBeforeDeletion() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val audioFile = File.createTempFile("orbit-playback-test-", ".wav", context.cacheDir)
         InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
@@ -54,12 +57,12 @@ class PlaybackServiceInstrumentedTest {
             return controller
         }
 
-        val notificationPermissionWasGranted = android.os.Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.revokeRuntimePermission(
-                context.packageName,
-                Manifest.permission.POST_NOTIFICATIONS
+            // The workflow revokes this permission before Instrumentation starts.
+            // Runtime revocation here would kill this process and AndroidJUnitRunner.
+            assertEquals(
+                PackageManager.PERMISSION_DENIED,
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
             )
         }
 
@@ -146,17 +149,11 @@ class PlaybackServiceInstrumentedTest {
         } finally {
             releaseCurrentController?.invoke()
             audioFile.delete()
-            if (notificationPermissionWasGranted) {
-                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-                    context.packageName,
-                    Manifest.permission.POST_NOTIFICATIONS
-                )
-            }
         }
     }
 
     @Test
-    fun playbackControllerFacadeConnectsAndDisconnectsWithoutOwningPlayer() = runBlocking {
+    fun b_playbackControllerFacadeConnectsAndDisconnectsWithoutOwningPlayer() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context.applicationContext as OrbitVoiceApplication
         val playbackController = PlaybackController(
@@ -177,7 +174,7 @@ class PlaybackServiceInstrumentedTest {
     }
 
     @Test
-    fun manifestDeclaresNotificationPermissionAndPlatformGrantCanBeToggled() {
+    fun c_manifestDeclaresNotificationPermissionAndPlatformGrantCanBeToggled() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
         val context = ApplicationProvider.getApplicationContext<Context>()
         val packageInfo = context.packageManager.getPackageInfo(
@@ -186,17 +183,20 @@ class PlaybackServiceInstrumentedTest {
         )
         assertTrue(packageInfo.requestedPermissions.orEmpty().contains(Manifest.permission.POST_NOTIFICATIONS))
 
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val originallyGranted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        try {
-            automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-            assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
-            automation.revokeRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-            assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
-        } finally {
-            if (originallyGranted) automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        }
+        // The workflow prepares the denied state before launching the test runner.
+        // Granting is safe in-process; revoking is not, because Android kills the target process.
+        assertEquals(
+            PackageManager.PERMISSION_DENIED,
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+        )
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+        assertEquals(
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+        )
     }
 
     private fun awaitMediaNotification(context: Context, expectedTitle: String): Boolean {
