@@ -1,5 +1,6 @@
 package com.orbit.voice
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.ComponentName
@@ -13,11 +14,14 @@ import androidx.media3.session.SessionToken
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +97,20 @@ private fun OrbitVoiceApp() {
     val operationTotalProgress by operationController.totalProgress.collectAsState()
     val activeContentId by operationController.contentId.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
+    var notificationPermissionGranted by remember {
+        mutableStateOf(
+            NotificationPermissionRules.ordinaryNotificationsAllowed(
+                Build.VERSION.SDK_INT,
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            )
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPermissionGranted = granted
+        status = if (granted) "通知权限已开启" else "普通通知权限未获授权；媒体会话通知仍由系统按媒体会话规则处理"
+    }
     val controllerFuture = remember(context) {
         MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
     }
@@ -198,6 +216,17 @@ private fun OrbitVoiceApp() {
         ) {
             Text("ORBIT VOICE", style = MaterialTheme.typography.headlineMedium)
             Text("中文 AI 朗读 · 分段生成 MP3")
+            if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("开启通知权限以接收普通应用通知", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }) { Text("开启通知") }
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { screen = OrbitScreen.GENERATE }) {
@@ -617,7 +646,15 @@ private fun playSegment(controller: MediaController, file: File, articleId: Stri
     val item = MediaItem.Builder()
         .setMediaId(PlaybackStateRules.mediaId(articleId, segmentIndex))
         .setUri(Uri.fromFile(file))
-        .setMediaMetadata(MediaMetadata.Builder().setTitle("$articleTitle · 第${segmentIndex}段").setArtist("ORBIT VOICE").build())
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle("$articleTitle · 第${segmentIndex}段")
+                .setDisplayTitle("$articleTitle · 第${segmentIndex}段")
+                .setArtist("ORBIT AUDIO")
+                .setAlbumTitle("ORBIT AUDIO")
+                .setIsPlayable(true)
+                .build()
+        )
         .build()
     controller.setMediaItem(item)
     controller.prepare()
