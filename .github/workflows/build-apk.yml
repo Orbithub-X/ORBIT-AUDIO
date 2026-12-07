@@ -207,84 +207,113 @@ jobs:
           lines = source.read_text(errors="replace").splitlines()
 
           target = "missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain"
-          timestamp_re = re.compile(r"^(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})")
-          parsed_times = []
-          for line in lines:
+          timestamp_re = re.compile(r"^(\\d{2})-(\\d{2})\\s+(\\d{2}):(\\d{2}):(\\d{2})\\.(\\d{3})")
+          threadtime_re = re.compile(
+              r"^\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\s+(\\d+)\\s+(\\d+)\\s+([VDIWEF])\\s+([^:]+):"
+          )
+          zygote_process_re = re.compile(r"Process\\s+(\\d+)\\s+(?:exited|killed)", re.IGNORECASE)
+
+          def parse_timestamp(line):
               match = timestamp_re.match(line)
               if not match:
-                  parsed_times.append(None)
-                  continue
-              # Seconds since the beginning of the log's calendar year; date is
-              # intentionally year-independent because one run spans one day.
-              month, day, hour, minute, second = map(int, match.groups()[:5])
-              parsed_times.append((((month * 32 + day) * 24 + hour) * 60 + minute) * 60 + second)
+                  return None
+              month, day, hour, minute, second, millis = map(int, match.groups())
+              try:
+                  from datetime import datetime
+                  return datetime(2000, month, day, hour, minute, second, millis * 1000)
+              except ValueError:
+                  return None
 
-          starts = [i for i, line in enumerate(lines) if target in line and "started:" in line]
-          if not starts:
-              starts = [i for i, line in enumerate(lines) if target in line]
-          if not starts:
+          def pid_and_tag(line):
+              match = threadtime_re.match(line)
+              if not match:
+                  return None, None
+              return int(match.group(1)), match.group(4).strip()
+
+          start_candidates = [
+              i for i, line in enumerate(lines)
+              if target in line and "started:" in line
+          ]
+          if not start_candidates:
+              start_candidates = [i for i, line in enumerate(lines) if target in line]
+          if not start_candidates:
               destination.write_text(
-                  "Target test marker was not present in raw Logcat; no unrelated per-test logs were included.\n"
+                  "Target test marker was not present in raw Logcat; no unrelated logs were included.\\n"
               )
               raise SystemExit(0)
 
-          start = starts[0]
-          start_time = parsed_times[start]
+          start = start_candidates[0]
+          start_time = parse_timestamp(lines[start])
           if start_time is None:
               destination.write_text(
-                  "Target test marker had no parseable threadtime timestamp; no raw Logcat was uploaded.\n"
+                  "Target test marker had a missing or invalid timestamp; bounded Logcat extraction was unavailable and no raw log was uploaded.\\n"
               )
               raise SystemExit(0)
 
-          # Bound the diagnostic window to the target test and its immediate aftermath.
-          # A 180-second ceiling prevents accidental capture of the whole test session.
-          end = len(lines) - 1
-          for i in range(start + 1, len(lines)):
-              stamp = parsed_times[i]
+          # Include at most 10 seconds before and 180 seconds after the target start.
+          # Invalid/missing timestamps are excluded (except the target marker itself);
+          # they can never extend the window or cause an unbounded scan.
+          eligible = {}
+          for i, line in enumerate(lines):
+              stamp = parse_timestamp(line)
               if stamp is None:
                   continue
-              elapsed = stamp - start_time
-              if elapsed < 0:
-                  elapsed += 366 * 24 * 60 * 60
-              if elapsed > 180:
-                  end = i - 1
-                  break
-
-          window_start = start
-          for i in range(start - 1, -1, -1):
-              stamp = parsed_times[i]
-              if stamp is None:
+              delta = (stamp - start_time).total_seconds()
+              if delta < -10:
                   continue
-              seconds_before = start_time - stamp
-              if seconds_before < 0:
-                  seconds_before += 366 * 24 * 60 * 60
-              if seconds_before > 10:
-                  break
-              window_start = i
+              if delta > 180:
+                  continue
+              eligible[i] = delta
 
-          window = list(range(window_start, end + 1))
+          if start not in eligible:
+              eligible[start] = 0.0
+
+          # Discover process IDs from the actual target TestRunner record and
+          # process-related records inside the bounded time window. No PID is fixed.
+          process_ids = set()
+          target_pid, _ = pid_and_tag(lines[start])
+          if target_pid is not None:
+              process_ids.add(target_pid)
+
+          for i in eligible:
+              line = lines[i]
+              line_pid, tag = pid_and_tag(line)
+              if tag and tag.lower() == "app_process" and line_pid is not None:
+                  process_ids.add(line_pid)
+              zygote_match = zygote_process_re.search(line)
+              if zygote_match:
+                  process_ids.add(int(zygote_match.group(1)))
+
           relevant = re.compile(
               r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
               r"SecureCredentialStoreInstrumentedTest|"
-              r"INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
-              r"app_process|System\.exit called|VM exiting|"
-              r"Zygote|Process\s+6457|"
+              r"TestRunner|INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
+              r"app_process|System\\.exit called|VM exiting|"
+              r"Zygote|Process\\s+\\d+\\s+(?:exited|killed)|"
               r"ActivityManager|ActivityTaskManager|"
               r"AndroidRuntime|FATAL EXCEPTION|"
               r"AndroidKeyStore|KeyStore|keystore|"
-              r"Exception|Error|Caused by:|\s+at\s+"
-              , re.IGNORECASE
+              r"Exception|Error|Caused by:|\\s+at\\s+",
+              re.IGNORECASE
           )
 
           selected = set()
-          for i in window:
-              if relevant.search(lines[i]):
-                  selected.update(range(max(window_start, i - 2), min(end, i + 2) + 1))
+          for i in eligible:
+              line = lines[i]
+              line_pid, _ = pid_and_tag(line)
+              is_related_process_event = (
+                  line_pid in process_ids
+                  or any(re.search(rf"\\b{pid}\\b", line) for pid in process_ids)
+              )
+              if relevant.search(line) or is_related_process_event:
+                  selected.update(
+                      j for j in range(max(0, i - 2), min(len(lines), i + 3))
+                      if j in eligible
+                  )
 
-          # Always retain the target start marker and preserve chronological order.
+          # Always include target start; keep chronological order.
           selected.add(start)
-
-          def redact(value):
+                    def redact(value):
               # Apply to every emitted line, including stack frames and system logs.
               patterns = [
                   (r"(?i)\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret)\b(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]"),
