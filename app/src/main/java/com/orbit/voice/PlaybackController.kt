@@ -10,7 +10,11 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +40,7 @@ class PlaybackController(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var positionJob: Job? = null
     private val _mediaController = MutableStateFlow<MediaController?>(null)
     val mediaController: StateFlow<MediaController?> = _mediaController.asStateFlow()
     private val _playbackState = MutableStateFlow(PlaybackUiState())
@@ -62,6 +67,13 @@ class PlaybackController(
             connected.addListener(this)
             _mediaController.value = connected
             publish(connected)
+            positionJob?.cancel()
+            positionJob = scope.launch {
+                while (isActive) {
+                    publish(connected)
+                    delay(250L)
+                }
+            }
         }, appContext.mainExecutor)
     }
 
@@ -72,6 +84,8 @@ class PlaybackController(
         controllerFuture = null
         _mediaController.value?.removeListener(this)
         _mediaController.value = null
+        positionJob?.cancel()
+        positionJob = null
         _playbackState.value = PlaybackUiState()
         MediaController.releaseFuture(future)
     }
