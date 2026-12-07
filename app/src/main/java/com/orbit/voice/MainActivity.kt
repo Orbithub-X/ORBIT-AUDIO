@@ -130,6 +130,7 @@ private fun OrbitVoiceApp() {
         val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), audioRepository)
         val saved = withContext(Dispatchers.IO) { progressStore.getMostRecentRestorable() }
         val connected = playbackController.mediaController.first { it != null }
+            ?: return@LaunchedEffect
         val activeMediaId = connected.currentMediaItem?.mediaId
         if (activeMediaId != null) {
             // A surviving MediaSessionService may still be playing. Never replace
