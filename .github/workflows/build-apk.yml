@@ -91,7 +91,7 @@ jobs:
           test -x "$APKSIGNER"
 
           BADGING="$("$AAPT" dump badging "$APK")"
-          printf '%s\\n' "$BADGING" | grep -F "package: name='com.orbit.audio.debug'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.orbit.audio.debug'"
           echo "Verified QA Debug APK applicationId: com.orbit.audio.debug"
 
           "$APKSIGNER" verify --verbose --print-certs "$APK"
@@ -207,7 +207,7 @@ jobs:
           lines = source.read_text(errors="replace").splitlines()
 
           target = "missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain"
-          timestamp_re = re.compile(r"^(\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d{3})")
+          timestamp_re = re.compile(r"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})")
           parsed_times = []
           for line in lines:
               match = timestamp_re.match(line)
@@ -216,7 +216,7 @@ jobs:
                   continue
               # Seconds since the beginning of the log's calendar year; date is
               # intentionally year-independent because one run spans one day.
-              month, day, hour, minute, second = map(int, re.findall(r"\\d+", match.group(1)))
+              month, day, hour, minute, second = map(int, re.findall(r"\d+", match.group(1)))
               parsed_times.append((((month * 32 + day) * 24 + hour) * 60 + minute) * 60 + second)
 
           starts = [i for i, line in enumerate(lines) if target in line and "started:" in line]
@@ -224,7 +224,7 @@ jobs:
               starts = [i for i, line in enumerate(lines) if target in line]
           if not starts:
               destination.write_text(
-                  "Target test marker was not present in raw Logcat; no unrelated per-test logs were included.\\n"
+                  "Target test marker was not present in raw Logcat; no unrelated per-test logs were included.\n"
               )
               raise SystemExit(0)
 
@@ -232,7 +232,7 @@ jobs:
           start_time = parsed_times[start]
           if start_time is None:
               destination.write_text(
-                  "Target test marker had no parseable threadtime timestamp; no raw Logcat was uploaded.\\n"
+                  "Target test marker had no parseable threadtime timestamp; no raw Logcat was uploaded.\n"
               )
               raise SystemExit(0)
 
@@ -255,12 +255,12 @@ jobs:
               r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
               r"SecureCredentialStoreInstrumentedTest|"
               r"TestRunner|INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
-              r"app_process|System\\.exit called|VM exiting|"
-              r"Zygote|Process\\s+6457|"
+              r"app_process|System\.exit called|VM exiting|"
+              r"Zygote|Process\s+6457|"
               r"ActivityManager|ActivityTaskManager|"
               r"AndroidRuntime|FATAL EXCEPTION|"
               r"AndroidKeyStore|KeyStore|keystore|"
-              r"Exception|Error|Caused by:|\\s+at\\s+"
+              r"Exception|Error|Caused by:|\s+at\s+"
               , re.IGNORECASE
           )
 
@@ -275,10 +275,10 @@ jobs:
           def redact(value):
               # Apply to every emitted line, including stack frames and system logs.
               patterns = [
-                  (r"(?i)\\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret)\\b(\\s*[:=]\\s*)[^\\s,;]+", r"\\1\\2[REDACTED]"),
-                  (r"(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]"),
-                  (r"(?i)([?&](?:token|key|password|secret|auth|code|credential)=)[^&\\s]+", r"\\1[REDACTED]"),
-                  (r"(?i)(\\b(?:eyJ[A-Za-z0-9_-]{8,})\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)", "[REDACTED_JWT]"),
+                  (r"(?i)\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret)\b(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]"),
+                  (r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]"),
+                  (r"(?i)([?&](?:token|key|password|secret|auth|code|credential)=)[^&\s]+", r"\1[REDACTED]"),
+                  (r"(?i)(\b(?:eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", "[REDACTED_JWT]"),
               ]
               for pattern, replacement in patterns:
                   value = re.sub(pattern, replacement, value)
@@ -291,10 +291,10 @@ jobs:
               "# All emitted lines pass through the same credential/token redaction function.",
           ]
           output.extend(redact(lines[i]) for i in sorted(selected))
-          destination.write_text("\\n".join(output) + "\\n")
+          destination.write_text("\n".join(output) + "\n")
           PY
           else
-            printf '%s\\n' "Raw Logcat file was not produced; no raw log was uploaded." > "$DIAG_DIR/instrumentation-logcat-filtered.txt"
+            printf '%s\n' "Raw Logcat file was not produced; no raw log was uploaded." > "$DIAG_DIR/instrumentation-logcat-filtered.txt"
           fi
 
           cat > "$DIAG_DIR/README.txt" <<'EOF'
