@@ -102,7 +102,7 @@ class PlaybackService : MediaSessionService() {
         checkpointJob = serviceScope.launch {
             while (isActive) {
                 delay(7_500L)
-                persistProgress()
+                if (player?.isPlaying == true) persistProgress()
             }
         }
     }
