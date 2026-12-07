@@ -129,13 +129,19 @@ private fun OrbitVoiceApp() {
     LaunchedEffect(playbackController) {
         val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), audioRepository)
         val saved = withContext(Dispatchers.IO) { progressStore.getMostRecentRestorable() }
-        if (saved != null) {
-            playbackController.mediaController.first { it != null }
-            if (playbackController.restore(saved)) {
-                selectedItemId = saved.article.id
+        val connected = playbackController.mediaController.first { it != null }
+        val activeMediaId = connected.currentMediaItem?.mediaId
+        if (activeMediaId != null) {
+            // A surviving MediaSessionService may still be playing. Never replace
+            // its live queue with a stale Room checkpoint during Activity recreation.
+            PlaybackStateRules.articleIdFromMediaId(activeMediaId)?.let { activeArticleId ->
+                selectedItemId = activeArticleId
                 screen = OrbitScreen.DETAIL
-                status = "已恢复上次播放位置，点击继续即可播放"
             }
+        } else if (saved != null && playbackController.restore(saved)) {
+            selectedItemId = saved.article.id
+            screen = OrbitScreen.DETAIL
+            status = "已恢复上次播放位置，点击继续即可播放"
         }
     }
 
