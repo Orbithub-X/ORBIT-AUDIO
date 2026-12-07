@@ -41,6 +41,26 @@ class PlaybackService : MediaSessionService() {
             checkpointProgress()
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            val oldMediaId = oldPosition.mediaItem?.mediaId ?: return
+            val articleId = PlaybackStateRules.articleIdFromMediaId(oldMediaId) ?: return
+            val segmentIndex = oldMediaId.substringAfterLast('|').toIntOrNull() ?: return
+            if (segmentIndex <= 0) return
+            val activePlayer = player ?: return
+            val checkpoint = ProgressCheckpoint(
+                articleId,
+                segmentIndex,
+                oldPosition.positionMs.coerceAtLeast(0L),
+                activePlayer.playbackParameters.speed,
+                activePlayer.isPlaying
+            )
+            serviceScope.launch { persistCheckpoint(checkpoint) }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             checkpointProgress()
         }
@@ -121,6 +141,10 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun persistProgress() {
         val checkpoint = captureProgress() ?: return
+        persistCheckpoint(checkpoint)
+    }
+
+    private suspend fun persistCheckpoint(checkpoint: ProgressCheckpoint) {
         progressMutex.withLock {
             runCatching {
                 progressStore.save(
