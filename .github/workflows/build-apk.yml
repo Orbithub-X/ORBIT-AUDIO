@@ -207,7 +207,7 @@ jobs:
           lines = source.read_text(errors="replace").splitlines()
 
           target = "missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain"
-          timestamp_re = re.compile(r"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})")
+          timestamp_re = re.compile(r"^(\\d{2})-(\\d{2})\\s+(\\d{2}):(\\d{2}):(\\d{2})\\.(\\d{3})")
           parsed_times = []
           for line in lines:
               match = timestamp_re.match(line)
@@ -216,7 +216,7 @@ jobs:
                   continue
               # Seconds since the beginning of the log's calendar year; date is
               # intentionally year-independent because one run spans one day.
-              month, day, hour, minute, second = map(int, re.findall(r"\d+", match.group(1)))
+              month, day, hour, minute, second = map(int, match.groups()[:5])
               parsed_times.append((((month * 32 + day) * 24 + hour) * 60 + minute) * 60 + second)
 
           starts = [i for i, line in enumerate(lines) if target in line and "started:" in line]
