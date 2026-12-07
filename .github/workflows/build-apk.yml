@@ -266,7 +266,7 @@ jobs:
           relevant = re.compile(
               r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
               r"SecureCredentialStoreInstrumentedTest|"
-              r"TestRunner|INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
+              r"INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
               r"app_process|System\.exit called|VM exiting|"
               r"Zygote|Process\s+6457|"
               r"ActivityManager|ActivityTaskManager|"
