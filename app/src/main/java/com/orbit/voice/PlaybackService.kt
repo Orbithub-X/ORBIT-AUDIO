@@ -81,20 +81,40 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch { persistProgress() }
     }
 
+    private data class ProgressCheckpoint(
+        val articleId: String,
+        val segmentIndex: Int,
+        val positionMs: Long,
+        val speed: Float,
+        val wasPlaying: Boolean
+    )
+
+    /** Capture ExoPlayer state on its application looper before doing database work. */
+    private fun captureProgress(): ProgressCheckpoint? {
+        val currentPlayer = player ?: return null
+        val mediaId = currentPlayer.currentMediaItem?.mediaId ?: return null
+        val articleId = PlaybackStateRules.articleIdFromMediaId(mediaId) ?: return null
+        val segmentIndex = mediaId.substringAfterLast('|').toIntOrNull() ?: return null
+        if (segmentIndex <= 0) return null
+        return ProgressCheckpoint(
+            articleId = articleId,
+            segmentIndex = segmentIndex,
+            positionMs = currentPlayer.currentPosition.coerceAtLeast(0L),
+            speed = currentPlayer.playbackParameters.speed,
+            wasPlaying = currentPlayer.isPlaying
+        )
+    }
+
     private suspend fun persistProgress() {
-        val currentPlayer = player ?: return
-        val mediaId = currentPlayer.currentMediaItem?.mediaId ?: return
-        val articleId = PlaybackStateRules.articleIdFromMediaId(mediaId) ?: return
-        val segmentIndex = mediaId.substringAfterLast('|').toIntOrNull() ?: return
-        if (segmentIndex <= 0) return
+        val checkpoint = captureProgress() ?: return
         progressMutex.withLock {
             runCatching {
                 progressStore.save(
-                    audioItemId = articleId,
-                    segmentIndex = segmentIndex,
-                    positionMs = currentPlayer.currentPosition.coerceAtLeast(0L),
-                    playbackSpeed = currentPlayer.playbackParameters.speed,
-                    wasPlaying = currentPlayer.isPlaying
+                    audioItemId = checkpoint.articleId,
+                    segmentIndex = checkpoint.segmentIndex,
+                    positionMs = checkpoint.positionMs,
+                    playbackSpeed = checkpoint.speed,
+                    wasPlaying = checkpoint.wasPlaying
                 )
             }
         }
@@ -103,7 +123,22 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         // Make a best-effort final checkpoint before releasing the service-owned player.
         if (::progressStore.isInitialized) {
-            runCatching { runBlocking(Dispatchers.IO) { persistProgress() } }
+            val finalCheckpoint = captureProgress()
+            if (finalCheckpoint != null) {
+                runCatching {
+                    runBlocking(Dispatchers.IO) {
+                        progressMutex.withLock {
+                            progressStore.save(
+                                audioItemId = finalCheckpoint.articleId,
+                                segmentIndex = finalCheckpoint.segmentIndex,
+                                positionMs = finalCheckpoint.positionMs,
+                                playbackSpeed = finalCheckpoint.speed,
+                                wasPlaying = finalCheckpoint.wasPlaying
+                            )
+                        }
+                    }
+                }
+            }
         }
         checkpointJob?.cancel()
         checkpointJob = null
