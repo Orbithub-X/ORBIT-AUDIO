@@ -200,14 +200,14 @@ jobs:
 
           def redact(value):
               value = re.sub(
-                  r"(?i)\\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|secret)\\b(\\s*[:=]\\s*)[^\\s,;]+",
-                  r"\\1\\2[REDACTED]",
+                  r"(?i)\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|secret)\b(\s*[:=]\s*)[^\s,;]+",
+                  r"\1\2[REDACTED]",
                   value,
               )
-              value = re.sub(r"(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]", value)
+              value = re.sub(r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]", value)
               value = re.sub(
-                  r"(?i)([?&](?:token|key|password|secret|auth|code)=)[^&\\s]+",
-                  r"\\1[REDACTED]",
+                  r"(?i)([?&](?:token|key|password|secret|auth|code)=)[^&\s]+",
+                  r"\1[REDACTED]",
                   value,
               )
               return value
@@ -221,7 +221,7 @@ jobs:
                   while j < len(lines) and "AndroidRuntime" in lines[j]:
                       block.append(lines[j])
                       j += 1
-                  joined = "\\n".join(block)
+                  joined = "\n".join(block)
                   if "com.orbit.audio.debug" in joined or "com.orbit.audio.debug.test" in joined:
                       kept.extend(redact(item) for item in block)
                       kept.append("")
@@ -240,10 +240,10 @@ jobs:
               i += 1
 
           if kept:
-              destination.write_text("\\n".join(kept) + "\\n")
+              destination.write_text("\n".join(kept) + "\n")
           else:
               destination.write_text(
-                  "No matching app-process fatal exception or targeted instrumentation status lines were found.\\n"
+                  "No matching app-process fatal exception or targeted instrumentation status lines were found.\n"
               )
           PY
           fi
