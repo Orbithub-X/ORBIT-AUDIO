@@ -159,28 +159,26 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        // Make a best-effort final checkpoint before releasing the service-owned player.
-        if (::progressStore.isInitialized) {
-            val finalCheckpoint = captureProgress()
-            if (finalCheckpoint != null) {
-                runCatching {
-                    runBlocking(Dispatchers.IO) {
-                        progressMutex.withLock {
-                            progressStore.save(
-                                audioItemId = finalCheckpoint.articleId,
-                                segmentIndex = finalCheckpoint.segmentIndex,
-                                positionMs = finalCheckpoint.positionMs,
-                                playbackSpeed = finalCheckpoint.speed,
-                                wasPlaying = finalCheckpoint.wasPlaying
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // Stop scheduled writes first, then persist one final player snapshot on IO.
+        // Do not hold the coroutine Mutex across runBlocking: an in-flight Main
+        // coroutine could otherwise need the blocked Main looper to release it.
+        val finalCheckpoint = if (::progressStore.isInitialized) captureProgress() else null
         checkpointJob?.cancel()
         checkpointJob = null
         serviceScope.cancel()
+        if (finalCheckpoint != null) {
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    progressStore.save(
+                        audioItemId = finalCheckpoint.articleId,
+                        segmentIndex = finalCheckpoint.segmentIndex,
+                        positionMs = finalCheckpoint.positionMs,
+                        playbackSpeed = finalCheckpoint.speed,
+                        wasPlaying = finalCheckpoint.wasPlaying
+                    )
+                }
+            }
+        }
         val ownedPlayer = player
         player = null
         ownedPlayer?.removeListener(progressListener)
