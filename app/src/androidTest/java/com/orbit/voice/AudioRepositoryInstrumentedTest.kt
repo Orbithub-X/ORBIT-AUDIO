@@ -130,6 +130,27 @@ class AudioRepositoryInstrumentedTest {
     }
 
     @Test
+    fun progressRestoreFallsBackToNearestRemainingPlayableSegment() = runBlocking {
+        withRepository("audio-playback-progress-fallback.db") { db, store, repository ->
+            val item = repository.createItem("最近有效分段", 3)
+            repository.saveSegment(item.id, 1, validMp3())
+            repository.saveSegment(item.id, 2, validMp3())
+            repository.saveSegment(item.id, 3, validMp3())
+            val second = repository.getSegments(item.id).first { it.segmentIndex == 2 }
+            store.resolveRelativePath(second.relativePath).delete()
+
+            val progressStore = PlaybackProgressStore(db, repository)
+            progressStore.save(item.id, 2, 18_000L, 1.25f, false)
+            val restored = progressStore.getMostRecentRestorable()
+
+            assertNotNull(restored)
+            assertEquals(1, restored?.segment?.segmentIndex)
+            assertEquals(0L, restored?.progress?.positionMs)
+            assertFalse(restored?.progress?.wasPlaying ?: true)
+        }
+    }
+
+    @Test
     fun playbackProgressPersistsRestoresAndCascadesOnArticleDeletion() = runBlocking {
         withRepository("audio-playback-progress.db") { db, _, repository ->
             val item = repository.createItem("进度恢复", 2)
