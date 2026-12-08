@@ -98,6 +98,7 @@ class ControllerAuthorizationTest {
             identity("ignored", 1, null, mediaNotification = true) to ControllerRole.MEDIA_NOTIFICATION,
             identity("android.media.session.MediaController", -1, null, version = 0) to ControllerRole.LEGACY_PLATFORM,
             identity("com.android.systemui", 1_000, null, trusted = true) to ControllerRole.SYSTEM_UI,
+            identity("com.android.systemui", -1, null, trusted = true, verified = false, version = 0) to ControllerRole.SYSTEM_UI,
             identity("com.google.android.projection.gearhead", -1, null, trusted = true, version = 0, autoCompanion = true) to ControllerRole.ANDROID_AUTO_BLUETOOTH,
             identity("com.example.player", 20_001, null, trusted = true) to ControllerRole.TRUSTED_EXTERNAL,
             identity("com.example.unknown", 20_002, null) to ControllerRole.UNKNOWN
