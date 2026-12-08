@@ -59,6 +59,15 @@ class ControllerAuthorizationTest {
         assertEquals(
             ControllerRole.UNKNOWN,
             ControllerAuthorizationPolicy.classify(
+                identity("com.attacker.spoofed", uid = 12_345, capability = token),
+                "com.orbit.audio",
+                12_345,
+                authority.isValid(token, 1_001L)
+            )
+        )
+        assertEquals(
+            ControllerRole.UNKNOWN,
+            ControllerAuthorizationPolicy.classify(
                 identity("com.orbit.audio", uid = 12_345, capability = token, verified = false),
                 "com.orbit.audio",
                 12_345,
