@@ -38,6 +38,7 @@ import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
@@ -597,9 +598,10 @@ class PlaybackServiceInstrumentedTest {
             assertEquals("The newer checkpoint must be the final Room value", 222L, store.get(item.id)?.positionMs)
 
             // Case 2: hold the writer mutex with another article, then queue an
-            // old checkpoint for this article. Bump its version before releasing
-            // the mutex. UNDISTPATCHED starts each coroutine immediately and leaves
-            // it suspended on the contended Mutex, so the queued order is deterministic.
+            // old checkpoint and a newer checkpoint for the target article.
+            // UNDISTPATCHED executes each coroutine synchronously until it suspends
+            // on the contended Mutex; returning from async therefore means each
+            // persist call has reached the lock wait before the blocker is released.
             val blockerVersion = writer.nextVersion(blockerItem.id)
             val blockerEntered = CompletableDeferred<Unit>()
             val releaseBlocker = CompletableDeferred<Unit>()
@@ -610,42 +612,68 @@ class PlaybackServiceInstrumentedTest {
                     store.save(blockerItem.id, 1, 100L, 1.0f, false)
                 }
             }
-            blockerEntered.await()
+            try {
+                blockerEntered.await()
 
-            val queuedOldVersion = writer.nextVersion(item.id)
-            val queuedOldWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-                writer.persist(item.id, queuedOldVersion) {
-                    store.save(item.id, 1, 333L, 1.0f, false)
+                val queuedOldSaveExecuted = AtomicBoolean(false)
+                val queuedNewSaveExecuted = AtomicBoolean(false)
+                val queuedOldVersion = writer.nextVersion(item.id)
+                val queuedOldWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                    writer.persist(item.id, queuedOldVersion) {
+                        queuedOldSaveExecuted.set(true)
+                        store.save(item.id, 1, 333L, 1.0f, false)
+                    }
                 }
-            }
-            val queuedNewVersion = writer.nextVersion(item.id)
-            val queuedNewWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-                writer.persist(item.id, queuedNewVersion) {
-                    store.save(item.id, 1, 444L, 1.0f, false)
+
+                // The old coroutine is now suspended in persist() waiting for the
+                // held mutex. Advance the per-article version before queuing new.
+                val queuedNewVersion = writer.nextVersion(item.id)
+                val queuedNewWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                    writer.persist(item.id, queuedNewVersion) {
+                        store.save(item.id, 1, 444L, 1.0f, false)
+                        queuedNewSaveExecuted.set(true)
+                    }
                 }
-            }
 
-            releaseBlocker.complete(Unit)
-            awaitAll(blockerWrite, queuedOldWrite, queuedNewWrite)
-            assertEquals(
-                "A stale checkpoint queued before a newer version must be discarded before Room write",
-                444L,
-                store.get(item.id)?.positionMs
-            )
-            assertEquals(
-                "A checkpoint for another article must not be invalidated by this article's version",
-                100L,
-                store.get(blockerItem.id)?.positionMs
-            )
+                // Both UNDISTPATCHED coroutines have reached the contended Mutex
+                // before this release. The stale closure must be rejected before
+                // Room is called; the new closure must complete its Room write.
+                releaseBlocker.complete(Unit)
+                awaitAll(blockerWrite, queuedOldWrite, queuedNewWrite)
 
-            // Per-article version counters are independent: a write for another
-            // article must not invalidate the latest checkpoint for this article.
-            val independentVersion = writer.nextVersion(independentItem.id)
-            writer.persist(independentItem.id, independentVersion) {
-                store.save(independentItem.id, 1, 777L, 1.0f, false)
+                assertFalse(
+                    "The queued stale checkpoint save closure must never execute",
+                    queuedOldSaveExecuted.get()
+                )
+                assertTrue(
+                    "The newest queued checkpoint save closure must execute successfully",
+                    queuedNewSaveExecuted.get()
+                )
+                assertEquals(
+                    "The newest checkpoint must be the final Room value",
+                    444L,
+                    store.get(item.id)?.positionMs
+                )
+                assertEquals(
+                    "A checkpoint for the blocker article must remain intact",
+                    100L,
+                    store.get(blockerItem.id)?.positionMs
+                )
+
+                // Per-article version counters are independent: a write for a third
+                // article must not invalidate the latest checkpoint for this article.
+                val independentVersion = writer.nextVersion(independentItem.id)
+                writer.persist(independentItem.id, independentVersion) {
+                    store.save(independentItem.id, 1, 777L, 1.0f, false)
+                }
+                assertEquals(444L, store.get(item.id)?.positionMs)
+                assertEquals(100L, store.get(blockerItem.id)?.positionMs)
+                assertEquals(777L, store.get(independentItem.id)?.positionMs)
+            } finally {
+                // Always unlock the writer, including assertion/Room/await failures,
+                // so no child coroutine is stranded behind the test blocker.
+                releaseBlocker.complete(Unit)
             }
-            assertEquals(444L, store.get(item.id)?.positionMs)
-            assertEquals(777L, store.get(independentItem.id)?.positionMs)
         } finally {
             releaseOldWrite.complete(Unit)
             repository.deleteItem(item.id)
