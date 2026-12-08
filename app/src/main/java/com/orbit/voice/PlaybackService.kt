@@ -46,17 +46,23 @@ class PlaybackService : MediaSessionService() {
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
+            // A seek within the same item is the only discontinuity that should
+            // checkpoint the requested destination directly. Media transitions
+            // and automatic queue movement are handled by onMediaItemTransition.
+            if (reason != Player.DISCONTINUITY_REASON_SEEK) return
             val oldMediaId = oldPosition.mediaItem?.mediaId ?: return
-            val articleId = PlaybackStateRules.articleIdFromMediaId(oldMediaId) ?: return
-            val segmentIndex = oldMediaId.substringAfterLast('|').toIntOrNull() ?: return
+            val newMediaId = newPosition.mediaItem?.mediaId ?: return
+            if (oldMediaId != newMediaId) return
+            val articleId = PlaybackStateRules.articleIdFromMediaId(newMediaId) ?: return
+            val segmentIndex = newMediaId.substringAfterLast('|').toIntOrNull() ?: return
             if (segmentIndex <= 0) return
             val activePlayer = player ?: return
             val checkpoint = ProgressCheckpoint(
                 articleId,
                 segmentIndex,
-                oldPosition.positionMs.coerceAtLeast(0L),
+                newPosition.positionMs.coerceAtLeast(0L),
                 activePlayer.playbackParameters.speed,
-                activePlayer.isPlaying
+                activePlayer.playWhenReady
             )
             serviceScope.launch { persistCheckpoint(checkpoint) }
         }
@@ -69,9 +75,16 @@ class PlaybackService : MediaSessionService() {
             Log.e("ORBIT_PLAYBACK", "Segment playback failed; attempting the next queued segment", error)
             val activePlayer = player ?: return
             if (activePlayer.hasNextMediaItem()) {
+                // playWhenReady represents the user's playback intent; isPlaying
+                // may be false temporarily while buffering or handling the error.
+                val shouldResume = activePlayer.playWhenReady
                 activePlayer.seekToNextMediaItem()
                 activePlayer.prepare()
-                activePlayer.play()
+                if (shouldResume) {
+                    activePlayer.play()
+                } else {
+                    activePlayer.pause()
+                }
             } else {
                 activePlayer.stop()
             }
