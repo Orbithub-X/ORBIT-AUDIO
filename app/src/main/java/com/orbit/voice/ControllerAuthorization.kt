@@ -2,6 +2,7 @@ package com.orbit.voice
 
 import android.os.Bundle
 import android.os.Process
+import android.os.Looper
 import android.content.Context
 import android.os.SystemClock
 import java.util.Base64
@@ -269,6 +270,9 @@ internal class ControllerAuthorizationManager(
     }
 
     fun setQueueEditingEnabled(session: MediaSession, enabled: Boolean) {
+        check(Looper.myLooper() == session.player.applicationLooper) {
+            "Controller permissions must be updated on the MediaSession application looper"
+        }
         queueEditingEnabled = enabled
         val connected = session.connectedControllers
         connected.forEach { controller -> applyCurrentRole(session, controller) }
