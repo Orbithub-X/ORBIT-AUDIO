@@ -224,7 +224,7 @@ internal class ControllerAuthorizationManager(
         ): MediaSession.ConnectionResult {
             val role = resolveRole(session, controller)
             roles[controller] = role
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(ControllerAuthorizationPolicy.emptySessionCommands())
                 .setAvailablePlayerCommands(
                     ControllerAuthorizationPolicy.playerCommands(
