@@ -3,7 +3,7 @@ package com.orbit.voice
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
-import android.util.Base64
+import java.util.Base64
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommands
@@ -62,13 +62,13 @@ internal class ControllerCapabilityAuthority(
             .put(nonce)
             .array()
         val signature = sign(payload)
-        return Base64.encodeToString(payload + signature, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload + signature)
     }
 
     fun isValid(capability: String?, nowElapsedRealtimeMs: Long): Boolean {
         if (capability.isNullOrBlank() || nowElapsedRealtimeMs < 0L) return false
         return runCatching {
-            val decoded = Base64.decode(capability, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val decoded = Base64.getUrlDecoder().decode(capability)
             if (decoded.size != PAYLOAD_BYTES + SIGNATURE_BYTES) return false
             val payload = decoded.copyOfRange(0, PAYLOAD_BYTES)
             val suppliedSignature = decoded.copyOfRange(PAYLOAD_BYTES, decoded.size)
