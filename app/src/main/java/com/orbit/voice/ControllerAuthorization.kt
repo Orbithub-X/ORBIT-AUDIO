@@ -188,6 +188,20 @@ internal object ControllerAuthorizationPolicy {
         emptySet()
     }
 
+    /**
+     * Dynamic-sensitive playback commands that must remain inside the INTERNAL
+     * role's static maximum even when the current Timeline cannot use them yet.
+     */
+    fun internalRequiredPlaybackCommands(): Set<Int> = setOf(
+        Player.COMMAND_PLAY_PAUSE,
+        Player.COMMAND_PREPARE,
+        Player.COMMAND_STOP,
+        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        Player.COMMAND_SET_SPEED_AND_PITCH
+    )
+
     fun externalPlaybackCommands(): Set<Int> = setOf(
         Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
         Player.COMMAND_GET_TIMELINE,
@@ -218,6 +232,7 @@ internal object ControllerAuthorizationPolicy {
         val builder = Player.Commands.Builder()
         if (role == ControllerRole.INTERNAL) {
             builder.addAllCommands()
+            internalRequiredPlaybackCommands().forEach(builder::add)
             if (!queueEditingEnabled) {
                 builder.remove(Player.COMMAND_SET_MEDIA_ITEM)
                 builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)

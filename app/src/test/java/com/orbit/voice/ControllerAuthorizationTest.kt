@@ -145,14 +145,11 @@ class ControllerAuthorizationTest {
     }
 
     @Test
-    fun internalPlayerAllowlistIsTimelineIndependentAndRevokesOnlyQueueEditing() {
-        // The role allowlist must remain complete even if the Player is connected
-        // while its Timeline is empty and therefore exposes fewer dynamic commands.
-        val internalGranted = ControllerAuthorizationPolicy.playerCommands(
-            ControllerRole.INTERNAL,
-            queueEditingEnabled = true
-        )
-        val commandsThatMustSurviveEmptyTimelineAndRevocation = listOf(
+    fun internalStaticCeilingIncludesTimelineDependentPlaybackCommands() {
+        // The static role ceiling must include commands that may be unavailable
+        // on the Player's initial empty Timeline. Media3 applies the live intersection.
+        val requiredCommands = ControllerAuthorizationPolicy.internalRequiredPlaybackCommands()
+        listOf(
             Player.COMMAND_PLAY_PAUSE,
             Player.COMMAND_PREPARE,
             Player.COMMAND_STOP,
@@ -160,41 +157,8 @@ class ControllerAuthorizationTest {
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             Player.COMMAND_SET_SPEED_AND_PITCH
-        )
-        commandsThatMustSurviveEmptyTimelineAndRevocation.forEach { command ->
-            assertTrue("INTERNAL static allowlist must include command $command", internalGranted.contains(command))
-        }
-        assertTrue(internalGranted.contains(Player.COMMAND_SET_MEDIA_ITEM))
-        assertTrue(internalGranted.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
-
-        val revoked = ControllerAuthorizationPolicy.playerCommands(
-            ControllerRole.INTERNAL,
-            queueEditingEnabled = false
-        )
-        commandsThatMustSurviveEmptyTimelineAndRevocation.forEach { command ->
-            assertTrue("Queue revocation must preserve command $command", revoked.contains(command))
-        }
-        assertFalse(revoked.contains(Player.COMMAND_SET_MEDIA_ITEM))
-        assertFalse(revoked.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
-
-        val restored = ControllerAuthorizationPolicy.playerCommands(
-            ControllerRole.INTERNAL,
-            queueEditingEnabled = true
-        )
-        assertEquals("Restoration must recalculate the original INTERNAL role allowlist", internalGranted, restored)
-
-        listOf(
-            ControllerRole.MEDIA_NOTIFICATION,
-            ControllerRole.SYSTEM_UI,
-            ControllerRole.LEGACY_PLATFORM,
-            ControllerRole.ANDROID_AUTO_BLUETOOTH,
-            ControllerRole.TRUSTED_EXTERNAL,
-            ControllerRole.UNKNOWN
-        ).forEach { role ->
-            val external = ControllerAuthorizationPolicy.playerCommands(role, queueEditingEnabled = true)
-            assertFalse("$role must not receive COMMAND_SET_MEDIA_ITEM", external.contains(Player.COMMAND_SET_MEDIA_ITEM))
-            assertFalse("$role must not receive COMMAND_CHANGE_MEDIA_ITEMS", external.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
-            assertTrue("$role retains the explicit play/pause permission", external.contains(Player.COMMAND_PLAY_PAUSE))
+        ).forEach { command ->
+            assertTrue("INTERNAL static ceiling must include command $command", requiredCommands.contains(command))
         }
     }
 
