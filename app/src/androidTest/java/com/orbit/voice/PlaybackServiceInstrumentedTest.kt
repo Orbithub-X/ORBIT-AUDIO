@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -747,6 +748,7 @@ class PlaybackServiceInstrumentedTest {
             .build()
         var internalFuture: ListenableFuture<MediaController>? = null
         var externalFuture: ListenableFuture<MediaController>? = null
+        var notificationFuture: ListenableFuture<MediaController>? = null
         try {
             internalFuture = onMain {
                 MediaController.Builder(context, session.token)
@@ -756,8 +758,16 @@ class PlaybackServiceInstrumentedTest {
             externalFuture = onMain {
                 MediaController.Builder(context, session.token).buildAsync()
             }
+            notificationFuture = onMain {
+                MediaController.Builder(context, session.token)
+                    .setConnectionHints(Bundle().apply {
+                        putBoolean(MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true)
+                    })
+                    .buildAsync()
+            }
             val internal = internalFuture.get(15, TimeUnit.SECONDS)
             val external = externalFuture.get(15, TimeUnit.SECONDS)
+            val notification = notificationFuture.get(15, TimeUnit.SECONDS)
 
             val internalUidCanBeVerified = android.os.Build.VERSION.SDK_INT >= 28
             assertEquals(
@@ -773,6 +783,17 @@ class PlaybackServiceInstrumentedTest {
                 onMain {
                     external.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
                         external.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertTrue(
+                "Media Notification Controller must be recognized without an internal capability",
+                onMain { session.isMediaNotificationController(session.mediaNotificationControllerInfo!!) }
+            )
+            assertFalse(
+                "Media Notification Controller must not receive queue-edit commands",
+                onMain {
+                    notification.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        notification.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 }
             )
 
@@ -804,9 +825,17 @@ class PlaybackServiceInstrumentedTest {
                         external.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 }
             )
+            assertFalse(
+                "Restoration must not elevate the Media Notification Controller",
+                onMain {
+                    notification.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        notification.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
         } finally {
             internalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             externalFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            notificationFuture?.let { onMain { MediaController.releaseFuture(it) } }
             onMain { session.release() }
             player.release()
         }
