@@ -206,15 +206,19 @@ internal object ControllerAuthorizationPolicy {
         Player.COMMAND_SET_SPEED_AND_PITCH
     )
 
+    /**
+     * Returns a role-level allowlist independent of the Player's transient Timeline.
+     * Media3 intersects this static ceiling with the Player's currently available
+     * commands for each Controller connection and subsequent Player state change.
+     */
     fun playerCommands(
         role: ControllerRole,
-        supportedCommands: Player.Commands,
         queueEditingEnabled: Boolean
     ): Player.Commands {
         val builder = Player.Commands.Builder()
         if (role == ControllerRole.INTERNAL) {
-            builder.addAll(supportedCommands)
-            if (queueEditingCommands(role, queueEditingEnabled).isEmpty()) {
+            builder.addAllCommands()
+            if (!queueEditingEnabled) {
                 builder.remove(Player.COMMAND_SET_MEDIA_ITEM)
                 builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             }
@@ -254,7 +258,6 @@ internal class ControllerAuthorizationManager(
                 .setAvailablePlayerCommands(
                     ControllerAuthorizationPolicy.playerCommands(
                         role,
-                        session.player.availableCommands,
                         queueEditingEnabled
                     )
                 )
@@ -297,7 +300,6 @@ internal class ControllerAuthorizationManager(
             ControllerAuthorizationPolicy.emptySessionCommands(),
             ControllerAuthorizationPolicy.playerCommands(
                 role,
-                session.player.availableCommands,
                 queueEditingEnabled
             )
         )

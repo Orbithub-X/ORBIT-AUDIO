@@ -870,6 +870,181 @@ class PlaybackServiceInstrumentedTest {
         }
     }
 
+    @Test
+    fun m_internalPlayerCommandsFollowTimelineChangesWithoutBroadeningExternalAccess() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val audioFile = File.createTempFile("orbit-dynamic-commands-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val player = onMain { androidx.media3.exoplayer.ExoPlayer.Builder(context).build() }
+        val manager = ControllerAuthorizationManager(context, context.packageName, android.os.Process.myUid())
+        val session = onMain {
+            androidx.media3.session.MediaSession.Builder(context, player)
+                .setCallback(manager.callback)
+                .build()
+        }
+        var emptyQueueFuture: ListenableFuture<MediaController>? = null
+        var singleItemFuture: ListenableFuture<MediaController>? = null
+        var externalFuture: ListenableFuture<MediaController>? = null
+        try {
+            emptyQueueFuture = onMain {
+                MediaController.Builder(context, session.token)
+                    .setConnectionHints(InternalControllerCapability.newConnectionHints())
+                    .buildAsync()
+            }
+            val emptyQueueController = emptyQueueFuture.get(15, TimeUnit.SECONDS)
+
+            // On API 26/27 Media3 may not expose a verifiable Controller UID.
+            // Keep the existing conservative fail-closed behavior on those releases.
+            if (android.os.Build.VERSION.SDK_INT < 28) {
+                assertFalse(onMain {
+                    emptyQueueController.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        emptyQueueController.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                })
+                return
+            }
+
+            assertFalse(
+                "An empty Timeline must not make a seek command part of a permanent denylist",
+                onMain { emptyQueueController.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) }
+            )
+            assertFalse(
+                "An empty Timeline has no next item yet",
+                onMain { emptyQueueController.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
+            )
+
+            onMain {
+                emptyQueueController.setMediaItem(
+                    MediaItem.Builder().setMediaId("dynamic-commands|first")
+                        .setUri(Uri.fromFile(audioFile)).build()
+                )
+                emptyQueueController.prepare()
+            }
+            assertTrue(
+                "Seek must become available after a seekable item is loaded",
+                awaitControllerState {
+                    emptyQueueController.playbackState == Player.STATE_READY &&
+                        emptyQueueController.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                }
+            )
+
+            // Connect another INTERNAL Controller while the player has exactly one item.
+            singleItemFuture = onMain {
+                MediaController.Builder(context, session.token)
+                    .setConnectionHints(InternalControllerCapability.newConnectionHints())
+                    .buildAsync()
+            }
+            val singleItemController = singleItemFuture.get(15, TimeUnit.SECONDS)
+            assertTrue(onMain {
+                singleItemController.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            })
+            assertFalse(
+                "A one-item Timeline must not expose Next before a second item exists",
+                onMain { singleItemController.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
+            )
+
+            onMain {
+                singleItemController.setMediaItems(
+                    listOf(
+                        MediaItem.Builder().setMediaId("dynamic-commands|first")
+                            .setUri(Uri.fromFile(audioFile)).build(),
+                        MediaItem.Builder().setMediaId("dynamic-commands|second")
+                            .setUri(Uri.fromFile(audioFile)).build()
+                    )
+                )
+                singleItemController.prepare()
+            }
+            assertTrue(
+                "Next must become available after the Timeline expands to two items",
+                awaitControllerState {
+                    singleItemController.currentMediaItem?.mediaId == "dynamic-commands|first" &&
+                        singleItemController.playbackState == Player.STATE_READY &&
+                        singleItemController.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                }
+            )
+
+            externalFuture = onMain {
+                MediaController.Builder(context, session.token).buildAsync()
+            }
+            val externalController = externalFuture.get(15, TimeUnit.SECONDS)
+            assertFalse(
+                "An external Controller must not set the media item",
+                onMain { externalController.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) }
+            )
+            assertFalse(
+                "An external Controller must not change the media queue",
+                onMain { externalController.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) }
+            )
+
+            onMain { manager.setQueueEditingEnabled(session, false) }
+            assertFalse(
+                "Revocation removes only the two queue-edit commands",
+                onMain {
+                    singleItemController.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        singleItemController.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertTrue(
+                "Seek remains authorized during queue-edit revocation",
+                onMain { singleItemController.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) }
+            )
+            assertTrue(
+                "Next remains authorized during queue-edit revocation",
+                onMain { singleItemController.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
+            )
+            assertTrue(
+                "Play/pause remains authorized during queue-edit revocation",
+                onMain { singleItemController.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+            )
+
+            val targetPositionMs = minOf(350L, onMain { singleItemController.duration / 2L })
+            onMain {
+                singleItemController.pause()
+                singleItemController.seekTo(targetPositionMs)
+            }
+            assertTrue(
+                "Seek must still execute while queue editing is revoked",
+                awaitControllerState {
+                    kotlin.math.abs(singleItemController.currentPosition - targetPositionMs) < 150L
+                }
+            )
+            onMain { singleItemController.seekToNextMediaItem() }
+            assertTrue(
+                "Next must still execute while queue editing is revoked",
+                awaitControllerState {
+                    singleItemController.currentMediaItem?.mediaId == "dynamic-commands|second" &&
+                        singleItemController.playbackState == Player.STATE_READY
+                }
+            )
+
+            onMain { manager.setQueueEditingEnabled(session, true) }
+            assertTrue(
+                "Restoration returns queue editing to the original INTERNAL role",
+                onMain {
+                    singleItemController.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) &&
+                        singleItemController.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertFalse(
+                "Restoration must not grant queue editing to an external Controller",
+                onMain {
+                    externalController.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        externalController.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+        } finally {
+            emptyQueueFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            singleItemFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            externalFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            onMain {
+                session.release()
+                player.release()
+            }
+            audioFile.delete()
+        }
+    }
+
     private fun awaitMediaNotification(context: Context, expectedTitle: String): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         val deadline = SystemClock.uptimeMillis() + 10_000L
