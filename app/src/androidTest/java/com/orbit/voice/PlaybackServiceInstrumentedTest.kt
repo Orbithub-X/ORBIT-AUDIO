@@ -753,6 +753,7 @@ class PlaybackServiceInstrumentedTest {
         var internalFuture: ListenableFuture<MediaController>? = null
         var externalFuture: ListenableFuture<MediaController>? = null
         var notificationFuture: ListenableFuture<MediaController>? = null
+        var lateInternalFuture: ListenableFuture<MediaController>? = null
         try {
             internalFuture = onMain {
                 MediaController.Builder(context, session.token)
@@ -809,6 +810,19 @@ class PlaybackServiceInstrumentedTest {
                         internal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 }
             )
+            lateInternalFuture = onMain {
+                MediaController.Builder(context, session.token)
+                    .setConnectionHints(InternalControllerCapability.newConnectionHints())
+                    .buildAsync()
+            }
+            val lateInternal = lateInternalFuture.get(15, TimeUnit.SECONDS)
+            assertFalse(
+                "A new internal connection must inherit the currently revoked queue policy",
+                onMain {
+                    lateInternal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        lateInternal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
             assertTrue(
                 "Dynamic revocation must preserve basic playback commands",
                 onMain { internal.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
@@ -820,6 +834,14 @@ class PlaybackServiceInstrumentedTest {
                 onMain {
                     internal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) &&
                         internal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertEquals(
+                "A controller connected during revocation must restore by its original internal role",
+                internalUidCanBeVerified,
+                onMain {
+                    lateInternal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) &&
+                        lateInternal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 }
             )
             assertFalse(
@@ -840,6 +862,7 @@ class PlaybackServiceInstrumentedTest {
             internalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             externalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             notificationFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            lateInternalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             onMain {
                 session.release()
                 player.release()
