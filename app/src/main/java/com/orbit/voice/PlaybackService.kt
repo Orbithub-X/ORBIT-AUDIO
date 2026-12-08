@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -179,7 +180,9 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    private suspend fun persistCheckpoint(checkpoint: ProgressCheckpoint) {
+    private suspend fun persistCheckpoint(checkpoint: ProgressCheckpoint) = withContext(Dispatchers.IO) {
+        // Keep the checkpoint mutex and Room suspension on IO so onDestroy can
+        // synchronously persist a final snapshot without blocking Main-owned unlocks.
         checkpointWriter.persist(checkpoint.articleId, checkpoint.version) {
             try {
                 progressStore.save(
@@ -199,8 +202,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         // Stop scheduled writes first, then persist one final player snapshot on IO.
-        // Do not hold the coroutine Mutex across runBlocking: an in-flight Main
-        // coroutine could otherwise need the blocked Main looper to release it.
+        // Checkpoint mutex ownership and Room suspension are confined to IO, so
+        // the final write cannot wait for a lock release that requires the Main looper.
         val finalCheckpoint = if (::progressStore.isInitialized) captureProgress() else null
         checkpointJob?.cancel()
         checkpointJob = null
