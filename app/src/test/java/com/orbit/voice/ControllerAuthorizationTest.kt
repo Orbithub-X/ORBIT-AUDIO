@@ -112,7 +112,6 @@ class ControllerAuthorizationTest {
 
     @Test
     fun queueCommandsAreGrantedOnlyToInternalRoleAndRestoreByOriginalRole() {
-        val supported = Player.Commands.Builder().addAllCommands().build()
         val internal = ControllerRole.INTERNAL
         val externalRoles = listOf(
             ControllerRole.MEDIA_NOTIFICATION,
@@ -123,24 +122,24 @@ class ControllerAuthorizationTest {
             ControllerRole.UNKNOWN
         )
 
-        val internalInitial = ControllerAuthorizationPolicy.playerCommands(internal, supported, true)
+        val internalInitial = ControllerAuthorizationPolicy.queueEditingCommands(internal, true)
         assertTrue(internalInitial.contains(Player.COMMAND_SET_MEDIA_ITEM))
         assertTrue(internalInitial.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
 
-        val revoked = ControllerAuthorizationPolicy.playerCommands(internal, supported, false)
+        val revoked = ControllerAuthorizationPolicy.queueEditingCommands(internal, false)
         assertFalse(revoked.contains(Player.COMMAND_SET_MEDIA_ITEM))
         assertFalse(revoked.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
-        assertTrue(revoked.contains(Player.COMMAND_PLAY_PAUSE))
+        assertTrue(ControllerAuthorizationPolicy.externalPlaybackCommands().contains(Player.COMMAND_PLAY_PAUSE))
 
-        val restored = ControllerAuthorizationPolicy.playerCommands(internal, supported, true)
+        val restored = ControllerAuthorizationPolicy.queueEditingCommands(internal, true)
         assertTrue(restored.contains(Player.COMMAND_SET_MEDIA_ITEM))
         assertTrue(restored.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
 
         externalRoles.forEach { role ->
-            val commands = ControllerAuthorizationPolicy.playerCommands(role, supported, true)
-            assertFalse("$role must not set a media item", commands.contains(Player.COMMAND_SET_MEDIA_ITEM))
-            assertFalse("$role must not change media items", commands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
-            assertTrue("$role keeps basic play/pause", commands.contains(Player.COMMAND_PLAY_PAUSE))
+            val queueCommands = ControllerAuthorizationPolicy.queueEditingCommands(role, true)
+            assertFalse("$role must not set a media item", queueCommands.contains(Player.COMMAND_SET_MEDIA_ITEM))
+            assertFalse("$role must not change media items", queueCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+            assertTrue("$role keeps basic play/pause", ControllerAuthorizationPolicy.externalPlaybackCommands().contains(Player.COMMAND_PLAY_PAUSE))
         }
     }
 
