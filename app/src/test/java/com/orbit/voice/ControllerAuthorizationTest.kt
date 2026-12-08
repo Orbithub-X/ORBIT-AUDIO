@@ -1,0 +1,153 @@
+package com.orbit.voice
+
+import androidx.media3.common.Player
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ControllerAuthorizationTest {
+    private val secret = ByteArray(32) { (it + 1).toByte() }
+
+    @Test
+    fun capabilityAcceptsValidTokenAndRejectsMissingWrongAndExpiredTokens() {
+        val authority = ControllerCapabilityAuthority(secret)
+        val token = authority.issue(10_000L)
+
+        assertTrue(authority.isValid(token, 10_001L))
+        assertFalse(authority.isValid(null, 10_001L))
+        assertFalse(authority.isValid("", 10_001L))
+        assertFalse(authority.isValid(token.dropLast(2) + "xx", 10_001L))
+        assertFalse(authority.isValid(token, 10_000L + 5 * 60 * 1000L))
+        assertFalse(ControllerCapabilityAuthority(ByteArray(32) { 99 }).isValid(token, 10_001L))
+    }
+
+    @Test
+    fun packageAndUidMustBothMatchAndUidUnavailableFailsClosed() {
+        val authority = ControllerCapabilityAuthority(secret)
+        val token = authority.issue(1_000L)
+
+        assertEquals(
+            ControllerRole.INTERNAL,
+            ControllerAuthorizationPolicy.classify(
+                identity("com.orbit.audio", uid = 12_345, capability = token),
+                "com.orbit.audio",
+                12_345,
+                authority.isValid(token, 1_001L)
+            )
+        )
+        assertEquals(
+            ControllerRole.TRUSTED_EXTERNAL,
+            ControllerAuthorizationPolicy.classify(
+                identity("com.orbit.audio", uid = 54_321, capability = token, trusted = true),
+                "com.orbit.audio",
+                12_345,
+                authority.isValid(token, 1_001L)
+            )
+        )
+        assertEquals(
+            ControllerRole.UNKNOWN,
+            ControllerAuthorizationPolicy.classify(
+                identity("com.orbit.audio", uid = -1, capability = token),
+                "com.orbit.audio",
+                12_345,
+                authority.isValid(token, 1_001L)
+            )
+        )
+        assertEquals(
+            ControllerRole.UNKNOWN,
+            ControllerAuthorizationPolicy.classify(
+                identity("com.orbit.audio", uid = 12_345, capability = token, verified = false),
+                "com.orbit.audio",
+                12_345,
+                authority.isValid(token, 1_001L)
+            )
+        )
+    }
+
+    @Test
+    fun trustedControllerWithInvalidCapabilityNeverBecomesInternal() {
+        val authority = ControllerCapabilityAuthority(secret)
+        val invalid = authority.issue(1_000L)
+        assertEquals(
+            ControllerRole.TRUSTED_EXTERNAL,
+            ControllerAuthorizationPolicy.classify(
+                identity("com.orbit.audio", 12_345, invalid, trusted = true),
+                "com.orbit.audio",
+                12_345,
+                capabilityIsValid = false
+            )
+        )
+    }
+
+    @Test
+    fun controllerRolesAreClassifiedWithoutUsingTrustedAsInternalProof() {
+        val authority = ControllerCapabilityAuthority(secret)
+        val cases = listOf(
+            identity("ignored", 1, null, mediaNotification = true) to ControllerRole.MEDIA_NOTIFICATION,
+            identity("android.media.session.MediaController", -1, null, version = 0) to ControllerRole.LEGACY_PLATFORM,
+            identity("com.android.systemui", 1_000, null) to ControllerRole.SYSTEM_UI,
+            identity("com.google.android.projection.gearhead", 20_000, null, trusted = true) to ControllerRole.ANDROID_AUTO_BLUETOOTH,
+            identity("com.example.player", 20_001, null, trusted = true) to ControllerRole.TRUSTED_EXTERNAL,
+            identity("com.example.unknown", 20_002, null) to ControllerRole.UNKNOWN
+        )
+        cases.forEach { (controller, expected) ->
+            assertEquals(
+                expected,
+                ControllerAuthorizationPolicy.classify(controller, "com.orbit.audio", 12_345, false)
+            )
+        }
+    }
+
+    @Test
+    fun queueCommandsAreGrantedOnlyToInternalRoleAndRestoreByOriginalRole() {
+        val supported = Player.Commands.Builder().addAllCommands().build()
+        val internal = ControllerRole.INTERNAL
+        val externalRoles = listOf(
+            ControllerRole.MEDIA_NOTIFICATION,
+            ControllerRole.SYSTEM_UI,
+            ControllerRole.LEGACY_PLATFORM,
+            ControllerRole.ANDROID_AUTO_BLUETOOTH,
+            ControllerRole.TRUSTED_EXTERNAL,
+            ControllerRole.UNKNOWN
+        )
+
+        val internalInitial = ControllerAuthorizationPolicy.playerCommands(internal, supported, true)
+        assertTrue(internalInitial.contains(Player.COMMAND_SET_MEDIA_ITEM))
+        assertTrue(internalInitial.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+
+        val revoked = ControllerAuthorizationPolicy.playerCommands(internal, supported, false)
+        assertFalse(revoked.contains(Player.COMMAND_SET_MEDIA_ITEM))
+        assertFalse(revoked.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+        assertTrue(revoked.contains(Player.COMMAND_PLAY_PAUSE))
+
+        val restored = ControllerAuthorizationPolicy.playerCommands(internal, supported, true)
+        assertTrue(restored.contains(Player.COMMAND_SET_MEDIA_ITEM))
+        assertTrue(restored.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+
+        externalRoles.forEach { role ->
+            val commands = ControllerAuthorizationPolicy.playerCommands(role, supported, true)
+            assertFalse("$role must not set a media item", commands.contains(Player.COMMAND_SET_MEDIA_ITEM))
+            assertFalse("$role must not change media items", commands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+            assertTrue("$role keeps basic play/pause", commands.contains(Player.COMMAND_PLAY_PAUSE))
+        }
+    }
+
+    private fun identity(
+        packageName: String,
+        uid: Int,
+        capability: String?,
+        trusted: Boolean = false,
+        verified: Boolean = true,
+        version: Int = 1,
+        mediaNotification: Boolean = false
+    ) = ControllerIdentity(
+        packageName = packageName,
+        uid = uid,
+        packageNameVerified = verified,
+        trusted = trusted,
+        controllerVersion = version,
+        capability = capability,
+        isMediaNotificationController = mediaNotification
+    )
+}
