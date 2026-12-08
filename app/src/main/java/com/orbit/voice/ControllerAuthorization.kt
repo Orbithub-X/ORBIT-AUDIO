@@ -213,7 +213,7 @@ internal object ControllerAuthorizationPolicy {
         val builder = Player.Commands.Builder()
         if (role == ControllerRole.INTERNAL) {
             builder.addAll(supportedCommands)
-            if (!queueEditingEnabled) {
+            if (queueEditingCommands(role, queueEditingEnabled).isEmpty()) {
                 builder.remove(Player.COMMAND_SET_MEDIA_ITEM)
                 builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             }
