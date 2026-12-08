@@ -87,7 +87,7 @@ class ControllerAuthorizationTest {
             identity("ignored", 1, null, mediaNotification = true) to ControllerRole.MEDIA_NOTIFICATION,
             identity("android.media.session.MediaController", -1, null, version = 0) to ControllerRole.LEGACY_PLATFORM,
             identity("com.android.systemui", 1_000, null) to ControllerRole.SYSTEM_UI,
-            identity("com.google.android.projection.gearhead", 20_000, null, trusted = true) to ControllerRole.ANDROID_AUTO_BLUETOOTH,
+            identity("com.google.android.projection.gearhead", 20_000, null, trusted = true, autoCompanion = true) to ControllerRole.ANDROID_AUTO_BLUETOOTH,
             identity("com.example.player", 20_001, null, trusted = true) to ControllerRole.TRUSTED_EXTERNAL,
             identity("com.example.unknown", 20_002, null) to ControllerRole.UNKNOWN
         )
@@ -140,7 +140,9 @@ class ControllerAuthorizationTest {
         trusted: Boolean = false,
         verified: Boolean = true,
         version: Int = 1,
-        mediaNotification: Boolean = false
+        mediaNotification: Boolean = false,
+        autoCompanion: Boolean = false,
+        automotive: Boolean = false
     ) = ControllerIdentity(
         packageName = packageName,
         uid = uid,
@@ -148,6 +150,8 @@ class ControllerAuthorizationTest {
         trusted = trusted,
         controllerVersion = version,
         capability = capability,
-        isMediaNotificationController = mediaNotification
+        isMediaNotificationController = mediaNotification,
+        isAutoCompanionController = autoCompanion,
+        isAutomotiveController = automotive
     )
 }
