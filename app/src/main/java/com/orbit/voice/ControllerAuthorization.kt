@@ -1,0 +1,286 @@
+package com.orbit.voice
+
+import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.util.Base64
+import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommands
+import androidx.media3.common.util.UnstableApi
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+internal const val INTERNAL_CONTROLLER_CAPABILITY_HINT =
+    "com.orbit.voice.connection.INTERNAL_CONTROLLER_CAPABILITY"
+
+internal enum class ControllerRole {
+    INTERNAL,
+    MEDIA_NOTIFICATION,
+    SYSTEM_UI,
+    LEGACY_PLATFORM,
+    ANDROID_AUTO_BLUETOOTH,
+    TRUSTED_EXTERNAL,
+    UNKNOWN
+}
+
+internal data class ControllerIdentity(
+    val packageName: String,
+    val uid: Int,
+    val packageNameVerified: Boolean,
+    val trusted: Boolean,
+    val controllerVersion: Int,
+    val capability: String?,
+    val isMediaNotificationController: Boolean = false
+)
+
+/**
+ * A short-lived HMAC capability. The signing key stays in this process and is
+ * never placed in connection hints; hints contain only a signed, expiring token.
+ */
+internal class ControllerCapabilityAuthority(
+    secret: ByteArray,
+    private val lifetimeMs: Long = DEFAULT_LIFETIME_MS
+) {
+    private val secret = secret.clone()
+
+    init {
+        require(this.secret.size >= 32) { "Capability signing key must contain at least 256 bits" }
+        require(lifetimeMs > 0L)
+    }
+
+    fun issue(nowElapsedRealtimeMs: Long): String {
+        require(nowElapsedRealtimeMs >= 0L)
+        val expiresAt = Math.addExact(nowElapsedRealtimeMs, lifetimeMs)
+        val nonce = ByteArray(NONCE_BYTES).also(SecureRandom()::nextBytes)
+        val payload = ByteBuffer.allocate(PAYLOAD_BYTES)
+            .putLong(expiresAt)
+            .put(nonce)
+            .array()
+        val signature = sign(payload)
+        return Base64.encodeToString(payload + signature, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    fun isValid(capability: String?, nowElapsedRealtimeMs: Long): Boolean {
+        if (capability.isNullOrBlank() || nowElapsedRealtimeMs < 0L) return false
+        return runCatching {
+            val decoded = Base64.decode(capability, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            if (decoded.size != PAYLOAD_BYTES + SIGNATURE_BYTES) return false
+            val payload = decoded.copyOfRange(0, PAYLOAD_BYTES)
+            val suppliedSignature = decoded.copyOfRange(PAYLOAD_BYTES, decoded.size)
+            val expiresAt = ByteBuffer.wrap(payload).long
+            if (expiresAt <= nowElapsedRealtimeMs || expiresAt - nowElapsedRealtimeMs > lifetimeMs) {
+                return false
+            }
+            MessageDigest.isEqual(sign(payload), suppliedSignature)
+        }.getOrDefault(false)
+    }
+
+    private fun sign(payload: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret, "HmacSHA256"))
+        return mac.doFinal(payload)
+    }
+
+    companion object {
+        private const val NONCE_BYTES = 16
+        private const val SIGNATURE_BYTES = 32
+        private const val PAYLOAD_BYTES = Long.SIZE_BYTES + NONCE_BYTES
+        private const val DEFAULT_LIFETIME_MS = 5 * 60 * 1000L
+
+        fun createSecure(): ControllerCapabilityAuthority =
+            ControllerCapabilityAuthority(ByteArray(32).also(SecureRandom()::nextBytes))
+    }
+}
+
+/** Process-local authority shared by PlaybackController and PlaybackService. */
+internal object InternalControllerCapability {
+    private val authority by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ControllerCapabilityAuthority.createSecure()
+    }
+
+    fun newConnectionHints(): Bundle = Bundle().apply {
+        putString(
+            INTERNAL_CONTROLLER_CAPABILITY_HINT,
+            authority.issue(SystemClock.elapsedRealtime())
+        )
+    }
+
+    fun verifies(value: String?): Boolean =
+        authority.isValid(value, SystemClock.elapsedRealtime())
+}
+
+internal object ControllerAuthorizationPolicy {
+    private const val LEGACY_CONTROLLER_VERSION = 0
+    private const val LEGACY_CONTROLLER_PACKAGE = "android.media.session.MediaController"
+    private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+    private val autoAndBluetoothPackages = setOf(
+        "com.google.android.projection.gearhead",
+        "com.android.bluetooth",
+        "com.google.android.bluetooth"
+    )
+
+    fun classify(
+        identity: ControllerIdentity,
+        applicationPackageName: String,
+        applicationUid: Int,
+        capabilityIsValid: Boolean
+    ): ControllerRole {
+        if (identity.isMediaNotificationController) return ControllerRole.MEDIA_NOTIFICATION
+
+        val internalIdentityMatches =
+            identity.packageName == applicationPackageName &&
+                identity.packageNameVerified &&
+                identity.uid >= 0 &&
+                applicationUid >= 0 &&
+                identity.uid == applicationUid
+
+        if (internalIdentityMatches && capabilityIsValid) return ControllerRole.INTERNAL
+
+        if (identity.controllerVersion == LEGACY_CONTROLLER_VERSION ||
+            identity.packageName == LEGACY_CONTROLLER_PACKAGE
+        ) {
+            return ControllerRole.LEGACY_PLATFORM
+        }
+
+        if (identity.packageNameVerified &&
+            identity.packageName == SYSTEM_UI_PACKAGE &&
+            identity.uid == Process.SYSTEM_UID
+        ) {
+            return ControllerRole.SYSTEM_UI
+        }
+
+        if (identity.trusted && identity.packageNameVerified &&
+            identity.packageName in autoAndBluetoothPackages
+        ) {
+            return ControllerRole.ANDROID_AUTO_BLUETOOTH
+        }
+
+        return if (identity.trusted) ControllerRole.TRUSTED_EXTERNAL else ControllerRole.UNKNOWN
+    }
+
+    fun playerCommands(
+        role: ControllerRole,
+        supportedCommands: Player.Commands,
+        queueEditingEnabled: Boolean
+    ): Player.Commands {
+        val builder = Player.Commands.Builder()
+        if (role == ControllerRole.INTERNAL) {
+            builder.addAll(supportedCommands)
+            if (!queueEditingEnabled) {
+                builder.remove(Player.COMMAND_SET_MEDIA_ITEM)
+                builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            }
+        } else {
+            builder.addAllReadOnlyCommands()
+            builder.add(Player.COMMAND_PLAY_PAUSE)
+            builder.add(Player.COMMAND_PREPARE)
+            builder.add(Player.COMMAND_STOP)
+            builder.add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            builder.add(Player.COMMAND_SET_SPEED_AND_PITCH)
+        }
+        return builder.build()
+    }
+
+    fun emptySessionCommands(): SessionCommands = SessionCommands.Builder().build()
+}
+
+/**
+ * Applies the same role policy to first connections and to already-connected
+ * controllers. The role map is retained so restoring queue editing never grants
+ * a broader permission set than the controller originally received.
+ */
+@OptIn(UnstableApi::class)
+internal class ControllerAuthorizationManager(
+    private val applicationPackageName: String,
+    private val applicationUid: Int,
+    private val capabilityVerifier: (String?) -> Boolean = InternalControllerCapability::verifies
+) {
+    private val roles = ConcurrentHashMap<MediaSession.ControllerInfo, ControllerRole>()
+    private var queueEditingEnabled = true
+
+    val callback: MediaSession.Callback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val role = resolveRole(session, controller)
+            roles[controller] = role
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(ControllerAuthorizationPolicy.emptySessionCommands())
+                .setAvailablePlayerCommands(
+                    ControllerAuthorizationPolicy.playerCommands(
+                        role,
+                        session.player.availableCommands,
+                        queueEditingEnabled
+                    )
+                )
+                .build()
+        }
+
+        override fun onDisconnected(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ) {
+            roles.remove(controller)
+        }
+    }
+
+    fun setQueueEditingEnabled(session: MediaSession, enabled: Boolean) {
+        queueEditingEnabled = enabled
+        val connected = session.connectedControllers
+        connected.forEach { controller -> applyCurrentRole(session, controller) }
+
+        // Platform/System UI controls share the Media Notification Controller's
+        // command state. Update that target explicitly even if it is not listed.
+        val notificationController = session.mediaNotificationControllerInfo
+        if (notificationController != null && connected.none { it == notificationController }) {
+            applyCurrentRole(session, notificationController)
+        }
+    }
+
+    private fun applyCurrentRole(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo
+    ) {
+        val role = roles[controller] ?: resolveRole(session, controller).also {
+            roles[controller] = it
+        }
+        session.setAvailableCommands(
+            controller,
+            ControllerAuthorizationPolicy.emptySessionCommands(),
+            ControllerAuthorizationPolicy.playerCommands(
+                role,
+                session.player.availableCommands,
+                queueEditingEnabled
+            )
+        )
+    }
+
+    private fun resolveRole(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo
+    ): ControllerRole {
+        val identity = ControllerIdentity(
+            packageName = controller.packageName,
+            uid = controller.uid,
+            packageNameVerified = controller.isPackageNameVerified,
+            trusted = controller.isTrusted,
+            controllerVersion = controller.controllerVersion,
+            capability = controller.connectionHints.getString(INTERNAL_CONTROLLER_CAPABILITY_HINT),
+            isMediaNotificationController = session.isMediaNotificationController(controller)
+        )
+        return ControllerAuthorizationPolicy.classify(
+            identity = identity,
+            applicationPackageName = applicationPackageName,
+            applicationUid = applicationUid,
+            capabilityIsValid = capabilityVerifier(identity.capability)
+        )
+    }
+}
