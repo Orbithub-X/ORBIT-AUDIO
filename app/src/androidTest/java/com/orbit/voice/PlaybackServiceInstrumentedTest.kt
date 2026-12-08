@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -199,6 +200,127 @@ class PlaybackServiceInstrumentedTest {
             PackageManager.PERMISSION_GRANTED,
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
         )
+    }
+
+    @Test
+    fun d_pausedSeekPersistsDestinationWithoutStartingPlayback() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val item = repository.createItem("暂停 Seek 进度验证", 1)
+        repository.saveSegment(item.id, 1, byteArrayOf(
+            0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64
+        ) + ByteArray(512) { (it % 251).toByte() })
+        val audioFile = File.createTempFile("orbit-paused-seek-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId(PlaybackStateRules.mediaId(item.id, 1))
+                        .setUri(Uri.fromFile(audioFile))
+                        .build()
+                )
+                controller.prepare()
+            }
+            assertTrue("The local test media must become ready", awaitControllerState {
+                controller.playbackState == Player.STATE_READY && controller.duration > 300L
+            })
+            onMain { controller.pause() }
+            assertTrue("The player must remain paused before seeking", awaitControllerState {
+                !controller.playWhenReady && !controller.isPlaying
+            })
+
+            val targetPositionMs = minOf(500L, onMain { controller.duration / 2L })
+            onMain { controller.seekTo(targetPositionMs) }
+            withTimeout(5_000L) {
+                while (progressStore.get(item.id)?.positionMs != targetPositionMs) {
+                    delay(25L)
+                }
+            }
+
+            val persisted = progressStore.get(item.id)
+            assertEquals("The persisted position must be the seek destination", targetPositionMs, persisted?.positionMs)
+            assertFalse("A paused seek must persist paused intent", persisted?.wasPlaying ?: true)
+            assertFalse("Seeking must not start playback", onMain {
+                controller.playWhenReady || controller.isPlaying
+            })
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            audioFile.delete()
+            repository.deleteItem(item.id)
+        }
+    }
+
+    @Test
+    fun e_pausedPlayerErrorAdvancesQueueWithoutStartingPlayback() = runBlocking {
+        assertErrorRecoveryPreservesPlayIntent(shouldPlay = false)
+    }
+
+    @Test
+    fun f_playingPlayerErrorAdvancesQueueAndContinuesPlayback() = runBlocking {
+        assertErrorRecoveryPreservesPlayIntent(shouldPlay = true)
+    }
+
+    private suspend fun assertErrorRecoveryPreservesPlayIntent(shouldPlay: Boolean) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val audioFile = File.createTempFile("orbit-error-recovery-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val missingFile = File(context.cacheDir, "orbit-intentionally-missing-error-recovery.wav")
+        missingFile.delete()
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItems(
+                    listOf(
+                        MediaItem.Builder()
+                            .setMediaId("error-recovery|1")
+                            .setUri(Uri.fromFile(missingFile))
+                            .build(),
+                        MediaItem.Builder()
+                            .setMediaId("error-recovery|2")
+                            .setUri(Uri.fromFile(audioFile))
+                            .build()
+                    )
+                )
+                if (shouldPlay) controller.play() else controller.pause()
+                controller.prepare()
+            }
+            assertTrue("A failed first item must advance to the next queued item", awaitControllerState(15_000L) {
+                controller.currentMediaItem?.mediaId == "error-recovery|2" &&
+                    controller.playbackState == Player.STATE_READY
+            })
+            if (shouldPlay) {
+                assertTrue("A previously playing queue must resume after error recovery", awaitControllerState {
+                    controller.isPlaying
+                })
+            } else {
+                assertFalse("A previously paused queue must remain paused after error recovery", onMain {
+                    controller.playWhenReady || controller.isPlaying
+                })
+            }
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            audioFile.delete()
+        }
     }
 
     private fun awaitMediaNotification(context: Context, expectedTitle: String): Boolean {
