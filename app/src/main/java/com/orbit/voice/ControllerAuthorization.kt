@@ -144,24 +144,35 @@ internal object ControllerAuthorizationPolicy {
 
         if (internalIdentityMatches && capabilityIsValid) return ControllerRole.INTERNAL
 
-        if (identity.controllerVersion == LEGACY_CONTROLLER_VERSION ||
-            identity.packageName == LEGACY_CONTROLLER_PACKAGE
-        ) {
-            return ControllerRole.LEGACY_PLATFORM
-        }
-
-        if (identity.packageNameVerified &&
+        if (identity.trusted &&
             identity.packageName == SYSTEM_UI_PACKAGE &&
-            identity.uid == Process.SYSTEM_UID
+            ((identity.uid == Process.SYSTEM_UID && identity.packageNameVerified) ||
+                (identity.uid < 0 && identity.controllerVersion == LEGACY_CONTROLLER_VERSION))
         ) {
             return ControllerRole.SYSTEM_UI
         }
 
-        if (identity.trusted && identity.packageNameVerified &&
-            (identity.isAutoCompanionController || identity.isAutomotiveController ||
-                identity.packageName in bluetoothPackages)
+        // Media3's helpers identify the legacy Android Auto/Automotive controller
+        // roles from the platform package/version. They are classification hints,
+        // never credentials for internal permissions.
+        if (identity.trusted &&
+            (identity.isAutoCompanionController || identity.isAutomotiveController)
         ) {
             return ControllerRole.ANDROID_AUTO_BLUETOOTH
+        }
+
+        if (identity.trusted &&
+            identity.packageName in bluetoothPackages &&
+            (identity.packageNameVerified ||
+                (identity.uid < 0 && identity.controllerVersion == LEGACY_CONTROLLER_VERSION))
+        ) {
+            return ControllerRole.ANDROID_AUTO_BLUETOOTH
+        }
+
+        if (identity.controllerVersion == LEGACY_CONTROLLER_VERSION ||
+            identity.packageName == LEGACY_CONTROLLER_PACKAGE
+        ) {
+            return ControllerRole.LEGACY_PLATFORM
         }
 
         return if (identity.trusted) ControllerRole.TRUSTED_EXTERNAL else ControllerRole.UNKNOWN
