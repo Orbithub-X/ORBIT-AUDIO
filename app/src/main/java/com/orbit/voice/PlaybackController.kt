@@ -52,7 +52,7 @@ class PlaybackController(
         val future = MediaController.Builder(
             appContext,
             SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-        ).buildAsync()
+        ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         controllerFuture = future
         future.addListener({
             if (controllerFuture !== future) {
