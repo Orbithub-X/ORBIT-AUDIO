@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import android.util.Log
+import android.os.Process
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -48,6 +49,7 @@ internal class PlaybackCheckpointWriter {
  */
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private lateinit var controllerAuthorization: ControllerAuthorizationManager
     private var player: ExoPlayer? = null
     private lateinit var progressStore: PlaybackProgressStore
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -133,7 +135,10 @@ class PlaybackService : MediaSessionService() {
             addListener(progressListener)
         }
         player = exoPlayer
-        mediaSession = MediaSession.Builder(this, exoPlayer).build()
+        controllerAuthorization = ControllerAuthorizationManager(packageName, Process.myUid())
+        mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setCallback(controllerAuthorization.callback)
+            .build()
 
         checkpointJob = serviceScope.launch {
             while (isActive) {
@@ -147,6 +152,15 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
+
+    /** Updates queue-edit permission without changing the controller's original role. */
+    internal fun setQueueEditingEnabled(enabled: Boolean) {
+        mediaSession?.let { session ->
+            if (::controllerAuthorization.isInitialized) {
+                controllerAuthorization.setQueueEditingEnabled(session, enabled)
+            }
+        }
+    }
 
     private fun checkpointProgress() {
         if (!::progressStore.isInitialized) return
