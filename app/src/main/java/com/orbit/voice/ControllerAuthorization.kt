@@ -178,6 +178,33 @@ internal object ControllerAuthorizationPolicy {
         return if (identity.trusted) ControllerRole.TRUSTED_EXTERNAL else ControllerRole.UNKNOWN
     }
 
+    fun queueEditingCommands(
+        role: ControllerRole,
+        queueEditingEnabled: Boolean
+    ): Set<Int> = if (role == ControllerRole.INTERNAL && queueEditingEnabled) {
+        setOf(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS)
+    } else {
+        emptySet()
+    }
+
+    fun externalPlaybackCommands(): Set<Int> = setOf(
+        Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+        Player.COMMAND_GET_TIMELINE,
+        Player.COMMAND_GET_METADATA,
+        Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+        Player.COMMAND_GET_VOLUME,
+        Player.COMMAND_GET_DEVICE_VOLUME,
+        Player.COMMAND_GET_TRACKS,
+        Player.COMMAND_GET_TEXT,
+        Player.COMMAND_PLAY_PAUSE,
+        Player.COMMAND_PREPARE,
+        Player.COMMAND_STOP,
+        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        Player.COMMAND_SET_SPEED_AND_PITCH
+    )
+
     fun playerCommands(
         role: ControllerRole,
         supportedCommands: Player.Commands,
@@ -191,21 +218,7 @@ internal object ControllerAuthorizationPolicy {
                 builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             }
         } else {
-            builder.add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-            builder.add(Player.COMMAND_GET_TIMELINE)
-            builder.add(Player.COMMAND_GET_METADATA)
-            builder.add(Player.COMMAND_GET_AUDIO_ATTRIBUTES)
-            builder.add(Player.COMMAND_GET_VOLUME)
-            builder.add(Player.COMMAND_GET_DEVICE_VOLUME)
-            builder.add(Player.COMMAND_GET_TRACKS)
-            builder.add(Player.COMMAND_GET_TEXT)
-            builder.add(Player.COMMAND_PLAY_PAUSE)
-            builder.add(Player.COMMAND_PREPARE)
-            builder.add(Player.COMMAND_STOP)
-            builder.add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-            builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-            builder.add(Player.COMMAND_SET_SPEED_AND_PITCH)
+            externalPlaybackCommands().forEach(builder::add)
         }
         return builder.build()
     }
