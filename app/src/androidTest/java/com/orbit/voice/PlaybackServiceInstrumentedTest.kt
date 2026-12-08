@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicReference
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 // Keep the denied-state playback assertion ahead of the permission-grant test.
 // The test assertion verifies the ADB permission setup before playback starts.
+@OptIn(UnstableApi::class)
 class PlaybackServiceInstrumentedTest {
     @Test
     fun a_servicePlaysPausesResumesChangesSpeedAndClearsFileBeforeDeletion() {
