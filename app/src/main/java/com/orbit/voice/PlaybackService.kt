@@ -13,12 +13,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Serializes progress writes and drops stale queued snapshots per article.
+ * A newer checkpoint for another article does not invalidate this article's snapshot.
+ */
+internal class PlaybackCheckpointWriter {
+    private val mutex = Mutex()
+    private val versions = ConcurrentHashMap<String, AtomicLong>()
+
+    fun nextVersion(articleId: String): Long =
+        versions.computeIfAbsent(articleId) { AtomicLong() }.incrementAndGet()
+
+    suspend fun persist(articleId: String, version: Long, save: suspend () -> Unit) {
+        mutex.withLock {
+            if (versions[articleId]?.get() == version) save()
+        }
+    }
+}
 
 /**
  * Sole owner of ExoPlayer and MediaSession. UI controllers may disconnect without
@@ -29,7 +50,7 @@ class PlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private lateinit var progressStore: PlaybackProgressStore
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val progressMutex = Mutex()
+    private val checkpointWriter = PlaybackCheckpointWriter()
     private var checkpointJob: Job? = null
 
     private val progressListener = object : Player.Listener {
@@ -58,11 +79,12 @@ class PlaybackService : MediaSessionService() {
             if (segmentIndex <= 0) return
             val activePlayer = player ?: return
             val checkpoint = ProgressCheckpoint(
-                articleId,
-                segmentIndex,
-                newPosition.positionMs.coerceAtLeast(0L),
-                activePlayer.playbackParameters.speed,
-                activePlayer.playWhenReady
+                articleId = articleId,
+                segmentIndex = segmentIndex,
+                positionMs = newPosition.positionMs.coerceAtLeast(0L),
+                speed = activePlayer.playbackParameters.speed,
+                wasPlaying = activePlayer.playWhenReady,
+                version = checkpointWriter.nextVersion(articleId)
             )
             serviceScope.launch { persistCheckpoint(checkpoint) }
         }
@@ -115,7 +137,9 @@ class PlaybackService : MediaSessionService() {
         checkpointJob = serviceScope.launch {
             while (isActive) {
                 delay(7_500L)
-                if (player?.isPlaying == true) persistProgress()
+                if (player?.isPlaying == true) {
+                    captureProgress()?.let { persistCheckpoint(it) }
+                }
             }
         }
     }
@@ -125,7 +149,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun checkpointProgress() {
         if (!::progressStore.isInitialized) return
-        serviceScope.launch { persistProgress() }
+        val checkpoint = captureProgress() ?: return
+        serviceScope.launch { persistCheckpoint(checkpoint) }
     }
 
     private data class ProgressCheckpoint(
@@ -133,7 +158,8 @@ class PlaybackService : MediaSessionService() {
         val segmentIndex: Int,
         val positionMs: Long,
         val speed: Float,
-        val wasPlaying: Boolean
+        val wasPlaying: Boolean,
+        val version: Long
     )
 
     /** Capture ExoPlayer state on its application looper before doing database work. */
@@ -148,18 +174,14 @@ class PlaybackService : MediaSessionService() {
             segmentIndex = segmentIndex,
             positionMs = currentPlayer.currentPosition.coerceAtLeast(0L),
             speed = currentPlayer.playbackParameters.speed,
-            wasPlaying = currentPlayer.isPlaying
+            wasPlaying = currentPlayer.playWhenReady,
+            version = checkpointWriter.nextVersion(articleId)
         )
     }
 
-    private suspend fun persistProgress() {
-        val checkpoint = captureProgress() ?: return
-        persistCheckpoint(checkpoint)
-    }
-
     private suspend fun persistCheckpoint(checkpoint: ProgressCheckpoint) {
-        progressMutex.withLock {
-            runCatching {
+        checkpointWriter.persist(checkpoint.articleId, checkpoint.version) {
+            try {
                 progressStore.save(
                     audioItemId = checkpoint.articleId,
                     segmentIndex = checkpoint.segmentIndex,
@@ -167,6 +189,10 @@ class PlaybackService : MediaSessionService() {
                     playbackSpeed = checkpoint.speed,
                     wasPlaying = checkpoint.wasPlaying
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("ORBIT_PLAYBACK", "Failed to persist playback checkpoint", error)
             }
         }
     }
@@ -180,16 +206,10 @@ class PlaybackService : MediaSessionService() {
         checkpointJob = null
         serviceScope.cancel()
         if (finalCheckpoint != null) {
-            runCatching {
-                runBlocking(Dispatchers.IO) {
-                    progressStore.save(
-                        audioItemId = finalCheckpoint.articleId,
-                        segmentIndex = finalCheckpoint.segmentIndex,
-                        positionMs = finalCheckpoint.positionMs,
-                        playbackSpeed = finalCheckpoint.speed,
-                        wasPlaying = finalCheckpoint.wasPlaying
-                    )
-                }
+            try {
+                runBlocking(Dispatchers.IO) { persistCheckpoint(finalCheckpoint) }
+            } catch (error: Exception) {
+                Log.e("ORBIT_PLAYBACK", "Failed to persist final playback checkpoint", error)
             }
         }
         val ownedPlayer = player

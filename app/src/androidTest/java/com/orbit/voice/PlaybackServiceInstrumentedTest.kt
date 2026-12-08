@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
@@ -16,7 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -320,6 +324,275 @@ class PlaybackServiceInstrumentedTest {
         } finally {
             onMain { MediaController.releaseFuture(future) }
             audioFile.delete()
+        }
+    }
+
+
+    @Test
+    fun g_playingSeekPersistsDestinationAndPreservesPlayIntent() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val item = repository.createItem("播放 Seek 进度验证", 1)
+        val audioFile = File.createTempFile("orbit-playing-seek-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId(PlaybackStateRules.mediaId(item.id, 1))
+                        .setUri(Uri.fromFile(audioFile))
+                        .build()
+                )
+                controller.prepare()
+                controller.play()
+            }
+            assertTrue("The player must be actively playing before the seek", awaitControllerState {
+                controller.playbackState == Player.STATE_READY && controller.isPlaying
+            })
+            val targetPositionMs = minOf(500L, onMain { controller.duration / 2L })
+            onMain { controller.seekTo(targetPositionMs) }
+            withTimeout(5_000L) {
+                while (progressStore.get(item.id)?.positionMs != targetPositionMs) delay(25L)
+            }
+            val persisted = progressStore.get(item.id)
+            assertEquals(targetPositionMs, persisted?.positionMs)
+            assertTrue("A playing seek must preserve the play intent", persisted?.wasPlaying == true)
+            assertTrue("The seek must not pause playback", onMain {
+                controller.playWhenReady && controller.isPlaying
+            })
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            audioFile.delete()
+            repository.deleteItem(item.id)
+        }
+    }
+
+    @Test
+    fun h_rapidPausedSeeksPersistOnlyTheLastDestination() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val item = repository.createItem("快速连续 Seek 验证", 1)
+        val audioFile = File.createTempFile("orbit-rapid-seek-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId(PlaybackStateRules.mediaId(item.id, 1))
+                        .setUri(Uri.fromFile(audioFile))
+                        .build()
+                )
+                controller.prepare()
+            }
+            assertTrue(awaitControllerState { controller.playbackState == Player.STATE_READY })
+            val duration = onMain { controller.duration }
+            val targets = listOf(duration / 4L, duration / 2L, (duration * 3L) / 4L)
+            onMain {
+                controller.pause()
+                controller.seekTo(targets[0])
+                controller.seekTo(targets[1])
+                controller.seekTo(targets[2])
+            }
+            withTimeout(5_000L) {
+                while (progressStore.get(item.id)?.positionMs != targets.last()) delay(25L)
+            }
+            assertEquals(targets.last(), progressStore.get(item.id)?.positionMs)
+            assertFalse("Rapid seeks must not resume a paused player", onMain {
+                controller.playWhenReady || controller.isPlaying
+            })
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            audioFile.delete()
+            repository.deleteItem(item.id)
+        }
+    }
+
+    @Test
+    fun i_seekThenMediaSwitchPersistsProgressToTheCorrectArticles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val first = repository.createItem("Seek 切换来源文章", 1)
+        val second = repository.createItem("Seek 切换目标文章", 1)
+        val audioFile = File.createTempFile("orbit-seek-switch-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItems(
+                    listOf(
+                        MediaItem.Builder()
+                            .setMediaId(PlaybackStateRules.mediaId(first.id, 1))
+                            .setUri(Uri.fromFile(audioFile))
+                            .build(),
+                        MediaItem.Builder()
+                            .setMediaId(PlaybackStateRules.mediaId(second.id, 1))
+                            .setUri(Uri.fromFile(audioFile))
+                            .build()
+                    )
+                )
+                controller.prepare()
+            }
+            assertTrue(awaitControllerState {
+                controller.currentMediaItem?.mediaId == PlaybackStateRules.mediaId(first.id, 1) &&
+                    controller.playbackState == Player.STATE_READY
+            })
+            val targetPositionMs = minOf(400L, onMain { controller.duration / 2L })
+            onMain {
+                controller.pause()
+                controller.seekTo(targetPositionMs)
+                controller.seekToNextMediaItem()
+            }
+            assertTrue("The queue must move to the second article", awaitControllerState {
+                controller.currentMediaItem?.mediaId == PlaybackStateRules.mediaId(second.id, 1) &&
+                    controller.playbackState == Player.STATE_READY
+            })
+            withTimeout(5_000L) {
+                while (progressStore.get(first.id)?.positionMs != targetPositionMs ||
+                    progressStore.get(second.id) == null) delay(25L)
+            }
+            val firstProgress = progressStore.get(first.id)
+            val secondProgress = progressStore.get(second.id)
+            assertEquals(targetPositionMs, firstProgress?.positionMs)
+            assertEquals(1, firstProgress?.segmentIndex)
+            assertEquals(1, secondProgress?.segmentIndex)
+            assertTrue("The new article must not inherit the old article seek position",
+                (secondProgress?.positionMs ?: Long.MAX_VALUE) < targetPositionMs)
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            audioFile.delete()
+            repository.deleteItem(first.id)
+            repository.deleteItem(second.id)
+        }
+    }
+
+    @Test
+    fun j_olderCheckpointCannotOverwriteNewerCheckpoint() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val item = repository.createItem("Checkpoint 并发顺序验证", 1)
+        val store = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val writer = PlaybackCheckpointWriter()
+        val oldVersion = writer.nextVersion(item.id)
+        val oldWriteStarted = CompletableDeferred<Unit>()
+        val releaseOldWrite = CompletableDeferred<Unit>()
+        try {
+            val oldWrite = async(Dispatchers.IO) {
+                writer.persist(item.id, oldVersion) {
+                    oldWriteStarted.complete(Unit)
+                    releaseOldWrite.await()
+                    store.save(item.id, 1, 111L, 1.0f, false)
+                }
+            }
+            oldWriteStarted.await()
+            val newVersion = writer.nextVersion(item.id)
+            val newWrite = async(Dispatchers.IO) {
+                writer.persist(item.id, newVersion) {
+                    store.save(item.id, 1, 222L, 1.0f, false)
+                }
+            }
+            releaseOldWrite.complete(Unit)
+            awaitAll(oldWrite, newWrite)
+            assertEquals("The newer checkpoint must be the final Room value", 222L, store.get(item.id)?.positionMs)
+
+            val staleVersion = writer.nextVersion(item.id)
+            val newestVersion = writer.nextVersion(item.id)
+            writer.persist(item.id, staleVersion) {
+                store.save(item.id, 1, 333L, 1.0f, false)
+            }
+            writer.persist(item.id, newestVersion) {
+                store.save(item.id, 1, 444L, 1.0f, false)
+            }
+            assertEquals("A stale queued checkpoint must be discarded", 444L, store.get(item.id)?.positionMs)
+        } finally {
+            releaseOldWrite.complete(Unit)
+            repository.deleteItem(item.id)
+        }
+    }
+
+    @Test
+    fun k_serviceStopPersistsTheFinalPlayingPosition() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as OrbitVoiceApplication
+        val repository = app.audioRepository
+        val item = repository.createItem("Service 销毁最终进度验证", 1)
+        val audioFile = File.createTempFile("orbit-service-destroy-", ".wav", context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("playback_test.wav").use { input ->
+            audioFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
+        val serviceIntent = Intent(context, PlaybackService::class.java)
+        context.startService(serviceIntent)
+        val future = onMain {
+            MediaController.Builder(
+                context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            ).buildAsync()
+        }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        try {
+            onMain {
+                controller.setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId(PlaybackStateRules.mediaId(item.id, 1))
+                        .setUri(Uri.fromFile(audioFile))
+                        .build()
+                )
+                controller.prepare()
+                controller.play()
+            }
+            assertTrue(awaitControllerState { controller.isPlaying })
+            delay(1_200L)
+            val finalPosition = onMain { controller.currentPosition }
+            assertTrue("Playback must advance before stopping the service", finalPosition > 300L)
+            onMain { MediaController.releaseFuture(future) }
+            context.stopService(serviceIntent)
+            withTimeout(10_000L) {
+                while ((progressStore.get(item.id)?.positionMs ?: 0L) < finalPosition - 500L) {
+                    delay(50L)
+                }
+            }
+            val saved = progressStore.get(item.id)
+            assertTrue("The final service snapshot must be close to the stopped player position",
+                kotlin.math.abs((saved?.positionMs ?: 0L) - finalPosition) < 1_500L)
+            assertTrue("The final snapshot must preserve play intent", saved?.wasPlaying == true)
+        } finally {
+            onMain { MediaController.releaseFuture(future) }
+            context.stopService(serviceIntent)
+            audioFile.delete()
+            repository.deleteItem(item.id)
         }
     }
 
