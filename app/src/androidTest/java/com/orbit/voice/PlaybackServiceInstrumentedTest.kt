@@ -60,7 +60,7 @@ class PlaybackServiceInstrumentedTest {
                 MediaController.Builder(
                     context,
                     SessionToken(context, ComponentName(context, PlaybackService::class.java))
-                ).buildAsync()
+                ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
             }
             val controller = future.get(15, TimeUnit.SECONDS)
             releaseCurrentController = { onMain { MediaController.releaseFuture(future) } }
@@ -227,7 +227,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
         try {
@@ -291,7 +291,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
         try {
@@ -346,7 +346,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
 
@@ -458,7 +458,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
         try {
@@ -510,7 +510,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
         try {
@@ -699,7 +699,7 @@ class PlaybackServiceInstrumentedTest {
             MediaController.Builder(
                 context,
                 SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            ).buildAsync()
+            ).setConnectionHints(InternalControllerCapability.newConnectionHints()).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
         try {
@@ -733,6 +733,82 @@ class PlaybackServiceInstrumentedTest {
             context.stopService(serviceIntent)
             audioFile.delete()
             repository.deleteItem(item.id)
+        }
+    }
+
+
+    @Test
+    fun l_internalControllerQueueCommandsCanBeRevokedAndRestoredByRole() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val manager = ControllerAuthorizationManager(context.packageName, android.os.Process.myUid())
+        val session = androidx.media3.session.MediaSession.Builder(context, player)
+            .setCallback(manager.callback)
+            .build()
+        var internalFuture: ListenableFuture<MediaController>? = null
+        var externalFuture: ListenableFuture<MediaController>? = null
+        try {
+            internalFuture = onMain {
+                MediaController.Builder(context, session.token)
+                    .setConnectionHints(InternalControllerCapability.newConnectionHints())
+                    .buildAsync()
+            }
+            externalFuture = onMain {
+                MediaController.Builder(context, session.token).buildAsync()
+            }
+            val internal = internalFuture.get(15, TimeUnit.SECONDS)
+            val external = externalFuture.get(15, TimeUnit.SECONDS)
+
+            val internalUidCanBeVerified = android.os.Build.VERSION.SDK_INT >= 28
+            assertEquals(
+                "Only a UID-verifiable internal controller may edit the queue",
+                internalUidCanBeVerified,
+                onMain {
+                    internal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) &&
+                        internal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertFalse(
+                "A controller without the process capability must not edit the queue",
+                onMain {
+                    external.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        external.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+
+            onMain { manager.setQueueEditingEnabled(session, false) }
+            assertFalse(
+                "Dynamic revocation must remove both queue-edit commands immediately",
+                onMain {
+                    internal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        internal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertTrue(
+                "Dynamic revocation must preserve basic playback commands",
+                onMain { internal.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+            )
+            onMain { manager.setQueueEditingEnabled(session, true) }
+            assertEquals(
+                "Restoration must follow the original internal role and UID policy",
+                internalUidCanBeVerified,
+                onMain {
+                    internal.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) &&
+                        internal.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+            assertFalse(
+                "Restoration must not elevate an external controller",
+                onMain {
+                    external.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) ||
+                        external.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                }
+            )
+        } finally {
+            internalFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            externalFuture?.let { onMain { MediaController.releaseFuture(it) } }
+            onMain { session.release() }
+            player.release()
         }
     }
 
