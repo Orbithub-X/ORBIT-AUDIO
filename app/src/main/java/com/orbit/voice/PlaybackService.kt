@@ -135,7 +135,7 @@ class PlaybackService : MediaSessionService() {
             addListener(progressListener)
         }
         player = exoPlayer
-        controllerAuthorization = ControllerAuthorizationManager(packageName, Process.myUid())
+        controllerAuthorization = ControllerAuthorizationManager(this, packageName, Process.myUid())
         mediaSession = MediaSession.Builder(this, exoPlayer)
             .setCallback(controllerAuthorization.callback)
             .build()
