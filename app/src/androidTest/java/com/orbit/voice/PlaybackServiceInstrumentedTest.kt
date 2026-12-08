@@ -1,6 +1,7 @@
 package com.orbit.voice
 
 import android.Manifest
+import android.util.Log
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.pm.PackageManager
@@ -18,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -346,6 +348,24 @@ class PlaybackServiceInstrumentedTest {
             ).buildAsync()
         }
         val controller = future.get(15, TimeUnit.SECONDS)
+
+        suspend fun logPlaybackSnapshot(stage: String) {
+            val player = onMain {
+                "playWhenReady=${controller.playWhenReady}, " +
+                    "isPlaying=${controller.isPlaying}, " +
+                    "playbackState=${controller.playbackState}, " +
+                    "currentPosition=${controller.currentPosition}, " +
+                    "duration=${controller.duration}, " +
+                    "mediaId=${controller.currentMediaItem?.mediaId}"
+            }
+            val saved = progressStore.get(item.id)
+            Log.i(
+                "ORBIT_SEEK_TEST",
+                "uptimeMs=${SystemClock.uptimeMillis()} stage=$stage player={$player} " +
+                    "db={positionMs=${saved?.positionMs}, wasPlaying=${saved?.wasPlaying}}"
+            )
+        }
+
         try {
             onMain {
                 controller.setMediaItem(
@@ -360,17 +380,61 @@ class PlaybackServiceInstrumentedTest {
             assertTrue("The player must be actively playing before the seek", awaitControllerState {
                 controller.playbackState == Player.STATE_READY && controller.isPlaying
             })
+            logPlaybackSnapshot("before_seek")
+
             val targetPositionMs = minOf(500L, onMain { controller.duration / 2L })
             onMain { controller.seekTo(targetPositionMs) }
+            logPlaybackSnapshot("immediately_after_seek")
+
             withTimeout(5_000L) {
-                while (progressStore.get(item.id)?.positionMs != targetPositionMs) delay(25L)
+                while (progressStore.get(item.id)?.positionMs != targetPositionMs) {
+                    delay(25L)
+                }
             }
             val persisted = progressStore.get(item.id)
-            assertEquals(targetPositionMs, persisted?.positionMs)
-            assertTrue("A playing seek must preserve the play intent", persisted?.wasPlaying == true)
-            assertTrue("The seek must not pause playback", onMain {
-                controller.playWhenReady && controller.isPlaying
-            })
+            logPlaybackSnapshot("checkpoint_persisted")
+            assertEquals("The Room checkpoint must equal the seek destination", targetPositionMs, persisted?.positionMs)
+            assertTrue("A playing seek must persist play intent", persisted?.wasPlaying == true)
+
+            val stateAfterCheckpoint = onMain { controller.playWhenReady }
+            assertTrue(
+                "Seek/checkpoint processing must preserve playWhenReady even while buffering",
+                stateAfterCheckpoint
+            )
+
+            var previousSnapshot = ""
+            var resumed = false
+            withTimeout(5_000L) {
+                while (!resumed) {
+                    val state = onMain {
+                        Triple(
+                            "playWhenReady=${controller.playWhenReady}, " +
+                                "isPlaying=${controller.isPlaying}, " +
+                                "playbackState=${controller.playbackState}, " +
+                                "currentPosition=${controller.currentPosition}, " +
+                                "duration=${controller.duration}, " +
+                                "mediaId=${controller.currentMediaItem?.mediaId}",
+                            controller.playWhenReady,
+                            controller.playbackState == Player.STATE_READY && controller.isPlaying
+                        )
+                    }
+                    if (state.first != previousSnapshot) {
+                        Log.i(
+                            "ORBIT_SEEK_TEST",
+                            "uptimeMs=${SystemClock.uptimeMillis()} stage=waiting_for_resume player={${state.first}}"
+                        )
+                        previousSnapshot = state.first
+                    }
+                    assertTrue(
+                        "Play intent was lost while waiting for playback recovery: ${state.first}",
+                        state.second
+                    )
+                    resumed = state.third
+                    if (!resumed) delay(25L)
+                }
+            }
+            logPlaybackSnapshot("playback_resumed")
+            assertTrue("The player must return to READY and actively play after Seek buffering", resumed)
         } finally {
             onMain { MediaController.releaseFuture(future) }
             audioFile.delete()
@@ -503,12 +567,17 @@ class PlaybackServiceInstrumentedTest {
         val app = context.applicationContext as OrbitVoiceApplication
         val repository = app.audioRepository
         val item = repository.createItem("Checkpoint 并发顺序验证", 1)
+        val blockerItem = repository.createItem("Checkpoint Mutex 阻塞验证", 1)
+        val independentItem = repository.createItem("Checkpoint 跨文章隔离验证", 1)
         val store = PlaybackProgressStore(AudioDatabase.getInstance(context), repository)
         val writer = PlaybackCheckpointWriter()
         val oldVersion = writer.nextVersion(item.id)
         val oldWriteStarted = CompletableDeferred<Unit>()
         val releaseOldWrite = CompletableDeferred<Unit>()
         try {
+            // Case 1: an older database write has already entered its save block.
+            // A newer version is generated while it is suspended; the newer write
+            // must run after the in-flight old write and become the final Room value.
             val oldWrite = async(Dispatchers.IO) {
                 writer.persist(item.id, oldVersion) {
                     oldWriteStarted.complete(Unit)
@@ -527,18 +596,61 @@ class PlaybackServiceInstrumentedTest {
             awaitAll(oldWrite, newWrite)
             assertEquals("The newer checkpoint must be the final Room value", 222L, store.get(item.id)?.positionMs)
 
-            val staleVersion = writer.nextVersion(item.id)
-            val newestVersion = writer.nextVersion(item.id)
-            writer.persist(item.id, staleVersion) {
-                store.save(item.id, 1, 333L, 1.0f, false)
+            // Case 2: hold the writer mutex with another article, then queue an
+            // old checkpoint for this article. Bump its version before releasing
+            // the mutex. UNDISTPATCHED starts each coroutine immediately and leaves
+            // it suspended on the contended Mutex, so the queued order is deterministic.
+            val blockerVersion = writer.nextVersion(blockerItem.id)
+            val blockerEntered = CompletableDeferred<Unit>()
+            val releaseBlocker = CompletableDeferred<Unit>()
+            val blockerWrite = async(Dispatchers.IO) {
+                writer.persist(blockerItem.id, blockerVersion) {
+                    blockerEntered.complete(Unit)
+                    releaseBlocker.await()
+                    store.save(blockerItem.id, 1, 100L, 1.0f, false)
+                }
             }
-            writer.persist(item.id, newestVersion) {
-                store.save(item.id, 1, 444L, 1.0f, false)
+            blockerEntered.await()
+
+            val queuedOldVersion = writer.nextVersion(item.id)
+            val queuedOldWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                writer.persist(item.id, queuedOldVersion) {
+                    store.save(item.id, 1, 333L, 1.0f, false)
+                }
             }
-            assertEquals("A stale queued checkpoint must be discarded", 444L, store.get(item.id)?.positionMs)
+            val queuedNewVersion = writer.nextVersion(item.id)
+            val queuedNewWrite = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                writer.persist(item.id, queuedNewVersion) {
+                    store.save(item.id, 1, 444L, 1.0f, false)
+                }
+            }
+
+            releaseBlocker.complete(Unit)
+            awaitAll(blockerWrite, queuedOldWrite, queuedNewWrite)
+            assertEquals(
+                "A stale checkpoint queued before a newer version must be discarded before Room write",
+                444L,
+                store.get(item.id)?.positionMs
+            )
+            assertEquals(
+                "A checkpoint for another article must not be invalidated by this article's version",
+                100L,
+                store.get(blockerItem.id)?.positionMs
+            )
+
+            // Per-article version counters are independent: a write for another
+            // article must not invalidate the latest checkpoint for this article.
+            val independentVersion = writer.nextVersion(independentItem.id)
+            writer.persist(independentItem.id, independentVersion) {
+                store.save(independentItem.id, 1, 777L, 1.0f, false)
+            }
+            assertEquals(444L, store.get(item.id)?.positionMs)
+            assertEquals(777L, store.get(independentItem.id)?.positionMs)
         } finally {
             releaseOldWrite.complete(Unit)
             repository.deleteItem(item.id)
+            repository.deleteItem(blockerItem.id)
+            repository.deleteItem(independentItem.id)
         }
     }
 
