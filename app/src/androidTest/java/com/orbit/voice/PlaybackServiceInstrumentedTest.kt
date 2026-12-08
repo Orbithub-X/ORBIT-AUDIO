@@ -743,11 +743,13 @@ class PlaybackServiceInstrumentedTest {
     @Test
     fun l_internalControllerQueueCommandsCanBeRevokedAndRestoredByRole() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val player = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val player = onMain { androidx.media3.exoplayer.ExoPlayer.Builder(context).build() }
         val manager = ControllerAuthorizationManager(context, context.packageName, android.os.Process.myUid())
-        val session = androidx.media3.session.MediaSession.Builder(context, player)
-            .setCallback(manager.callback)
-            .build()
+        val session = onMain {
+            androidx.media3.session.MediaSession.Builder(context, player)
+                .setCallback(manager.callback)
+                .build()
+        }
         var internalFuture: ListenableFuture<MediaController>? = null
         var externalFuture: ListenableFuture<MediaController>? = null
         var notificationFuture: ListenableFuture<MediaController>? = null
@@ -838,8 +840,10 @@ class PlaybackServiceInstrumentedTest {
             internalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             externalFuture?.let { onMain { MediaController.releaseFuture(it) } }
             notificationFuture?.let { onMain { MediaController.releaseFuture(it) } }
-            onMain { session.release() }
-            player.release()
+            onMain {
+                session.release()
+                player.release()
+            }
         }
     }
 
