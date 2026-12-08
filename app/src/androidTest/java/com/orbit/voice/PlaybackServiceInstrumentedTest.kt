@@ -741,7 +741,7 @@ class PlaybackServiceInstrumentedTest {
     fun l_internalControllerQueueCommandsCanBeRevokedAndRestoredByRole() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val player = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
-        val manager = ControllerAuthorizationManager(context.packageName, android.os.Process.myUid())
+        val manager = ControllerAuthorizationManager(context, context.packageName, android.os.Process.myUid())
         val session = androidx.media3.session.MediaSession.Builder(context, player)
             .setCallback(manager.callback)
             .build()
