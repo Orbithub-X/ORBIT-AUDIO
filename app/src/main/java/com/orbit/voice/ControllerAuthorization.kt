@@ -2,6 +2,7 @@ package com.orbit.voice
 
 import android.os.Bundle
 import android.os.Process
+import android.content.Context
 import android.os.SystemClock
 import java.util.Base64
 import androidx.media3.common.Player
@@ -116,6 +117,7 @@ internal object InternalControllerCapability {
         authority.isValid(value, SystemClock.elapsedRealtime())
 }
 
+@OptIn(UnstableApi::class)
 internal object ControllerAuthorizationPolicy {
     private const val LEGACY_CONTROLLER_VERSION = 0
     private const val LEGACY_CONTROLLER_PACKAGE = "android.media.session.MediaController"
@@ -178,7 +180,14 @@ internal object ControllerAuthorizationPolicy {
                 builder.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             }
         } else {
-            builder.addAllReadOnlyCommands()
+            builder.add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+            builder.add(Player.COMMAND_GET_TIMELINE)
+            builder.add(Player.COMMAND_GET_METADATA)
+            builder.add(Player.COMMAND_GET_AUDIO_ATTRIBUTES)
+            builder.add(Player.COMMAND_GET_VOLUME)
+            builder.add(Player.COMMAND_GET_DEVICE_VOLUME)
+            builder.add(Player.COMMAND_GET_TRACKS)
+            builder.add(Player.COMMAND_GET_TEXT)
             builder.add(Player.COMMAND_PLAY_PAUSE)
             builder.add(Player.COMMAND_PREPARE)
             builder.add(Player.COMMAND_STOP)
@@ -200,6 +209,7 @@ internal object ControllerAuthorizationPolicy {
  */
 @OptIn(UnstableApi::class)
 internal class ControllerAuthorizationManager(
+    private val context: Context,
     private val applicationPackageName: String,
     private val applicationUid: Int,
     private val capabilityVerifier: (String?) -> Boolean = InternalControllerCapability::verifies
@@ -265,6 +275,11 @@ internal class ControllerAuthorizationManager(
         )
     }
 
+    private fun isPackageNameOwnedByUid(packageName: String, uid: Int): Boolean {
+        if (uid < 0 || packageName.isBlank()) return false
+        return context.packageManager.getPackagesForUid(uid)?.contains(packageName) == true
+    }
+
     private fun resolveRole(
         session: MediaSession,
         controller: MediaSession.ControllerInfo
@@ -272,7 +287,7 @@ internal class ControllerAuthorizationManager(
         val identity = ControllerIdentity(
             packageName = controller.packageName,
             uid = controller.uid,
-            packageNameVerified = controller.isPackageNameVerified,
+            packageNameVerified = isPackageNameOwnedByUid(controller.packageName, controller.uid),
             trusted = controller.isTrusted,
             controllerVersion = controller.controllerVersion,
             capability = controller.connectionHints.getString(INTERNAL_CONTROLLER_CAPABILITY_HINT),
