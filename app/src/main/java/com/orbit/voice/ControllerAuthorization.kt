@@ -35,7 +35,9 @@ internal data class ControllerIdentity(
     val trusted: Boolean,
     val controllerVersion: Int,
     val capability: String?,
-    val isMediaNotificationController: Boolean = false
+    val isMediaNotificationController: Boolean = false,
+    val isAutoCompanionController: Boolean = false,
+    val isAutomotiveController: Boolean = false
 )
 
 /**
@@ -118,8 +120,7 @@ internal object ControllerAuthorizationPolicy {
     private const val LEGACY_CONTROLLER_VERSION = 0
     private const val LEGACY_CONTROLLER_PACKAGE = "android.media.session.MediaController"
     private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
-    private val autoAndBluetoothPackages = setOf(
-        "com.google.android.projection.gearhead",
+    private val bluetoothPackages = setOf(
         "com.android.bluetooth",
         "com.google.android.bluetooth"
     )
@@ -155,7 +156,8 @@ internal object ControllerAuthorizationPolicy {
         }
 
         if (identity.trusted && identity.packageNameVerified &&
-            identity.packageName in autoAndBluetoothPackages
+            (identity.isAutoCompanionController || identity.isAutomotiveController ||
+                identity.packageName in bluetoothPackages)
         ) {
             return ControllerRole.ANDROID_AUTO_BLUETOOTH
         }
@@ -274,7 +276,9 @@ internal class ControllerAuthorizationManager(
             trusted = controller.isTrusted,
             controllerVersion = controller.controllerVersion,
             capability = controller.connectionHints.getString(INTERNAL_CONTROLLER_CAPABILITY_HINT),
-            isMediaNotificationController = session.isMediaNotificationController(controller)
+            isMediaNotificationController = session.isMediaNotificationController(controller),
+            isAutoCompanionController = session.isAutoCompanionController(controller),
+            isAutomotiveController = session.isAutomotiveController(controller)
         )
         return ControllerAuthorizationPolicy.classify(
             identity = identity,
