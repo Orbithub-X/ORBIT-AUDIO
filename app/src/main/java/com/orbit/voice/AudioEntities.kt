@@ -9,18 +9,16 @@ object AudioItemStatus {
     const val GENERATING = "GENERATING"
     const val COMPLETED = "COMPLETED"
     const val PARTIAL = "PARTIAL"
-    const val INTERRUPTED = "INTERRUPTED"
     const val FAILED = "FAILED"
+    const val INTERRUPTED = "INTERRUPTED"
 
-    fun afterGeneration(completedSegments: Int, totalSegments: Int, interrupted: Boolean = false): String {
-        require(totalSegments > 0)
-        return when {
-            completedSegments >= totalSegments -> COMPLETED
-            completedSegments > 0 -> PARTIAL
+    fun afterGeneration(completed: Int, total: Int, interrupted: Boolean = false): String =
+        when {
+            completed >= total && total > 0 -> COMPLETED
+            completed > 0 -> PARTIAL
             interrupted -> INTERRUPTED
             else -> FAILED
         }
-    }
 }
 
 object AudioSegmentStatus {
@@ -68,5 +66,6 @@ data class AudioSegmentEntity(
     val status: String,
     val fileSizeBytes: Long,
     val durationMs: Long?,
-    val createdAt: Long
+    val createdAt: Long,
+    val sourceText: String? = null
 )
