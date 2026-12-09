@@ -70,10 +70,6 @@ abstract class AudioDatabase : RoomDatabase() {
     companion object {
         const val DATABASE_NAME = "orbit_audio.db"
 
-        /**
-         * Version 1 already contained the item and segment tables. Version 2 adds
-         * the index used by the library's updatedAt ordering. Existing rows survive.
-         */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -82,11 +78,6 @@ abstract class AudioDatabase : RoomDatabase() {
             }
         }
 
-        /**
-         * Version 3 adds an independent, article-keyed playback position table.
-         * The foreign key cascades only when the owning article is intentionally
-         * deleted; existing article and segment rows are never rewritten.
-         */
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(

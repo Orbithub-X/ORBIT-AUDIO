@@ -12,13 +12,12 @@ object AudioItemStatus {
     const val FAILED = "FAILED"
     const val INTERRUPTED = "INTERRUPTED"
 
-    fun afterGeneration(completed: Int, total: Int, interrupted: Boolean = false): String =
-        when {
-            completed >= total && total > 0 -> COMPLETED
-            completed > 0 -> PARTIAL
-            interrupted -> INTERRUPTED
-            else -> FAILED
-        }
+    fun afterGeneration(completed: Int, total: Int, interrupted: Boolean = false): String = when {
+        completed >= total && total > 0 -> COMPLETED
+        interrupted -> INTERRUPTED
+        completed > 0 -> PARTIAL
+        else -> FAILED
+    }
 }
 
 object AudioSegmentStatus {
