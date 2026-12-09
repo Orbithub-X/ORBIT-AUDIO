@@ -59,12 +59,13 @@ interface AudioDao {
 }
 
 @Database(
-    entities = [AudioItemEntity::class, AudioSegmentEntity::class],
-    version = 2,
+    entities = [AudioItemEntity::class, AudioSegmentEntity::class, PlaybackProgressEntity::class],
+    version = 3,
     exportSchema = true
 )
 abstract class AudioDatabase : RoomDatabase() {
     abstract fun audioDao(): AudioDao
+    abstract fun playbackProgressDao(): PlaybackProgressDao
 
     companion object {
         const val DATABASE_NAME = "orbit_audio.db"
@@ -81,6 +82,32 @@ abstract class AudioDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 3 adds an independent, article-keyed playback position table.
+         * The foreign key cascades only when the owning article is intentionally
+         * deleted; existing article and segment rows are never rewritten.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS playback_progress (
+                        audioItemId TEXT NOT NULL,
+                        segmentIndex INTEGER NOT NULL,
+                        positionMs INTEGER NOT NULL,
+                        playbackSpeed REAL NOT NULL,
+                        wasPlaying INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(audioItemId),
+                        FOREIGN KEY(audioItemId) REFERENCES audio_items(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )"""
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_playback_progress_updatedAt ON playback_progress(updatedAt)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AudioDatabase? = null
 
@@ -93,7 +120,7 @@ abstract class AudioDatabase : RoomDatabase() {
 
         fun newDatabase(context: Context, databaseName: String): AudioDatabase =
             Room.databaseBuilder(context, AudioDatabase::class.java, databaseName)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

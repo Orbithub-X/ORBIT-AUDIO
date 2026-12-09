@@ -1,23 +1,30 @@
-name: Build ORBIT VOICE APK and run tests
+name: Build ORBIT AUDIO QA Debug APK and run tests
 
 on:
   workflow_dispatch:
     inputs:
       run_android_instrumentation:
-        description: "Also run Android Keystore tests on an Android emulator"
+        description: "Also run Android instrumentation tests on an Android emulator"
         type: boolean
         required: false
         default: false
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
   push:
     branches:
       - main
       - feature/p0-1-secure-credentials
       - feature/p0-2-audio-persistence
+      - feat/p0-3a-media3-playback-service
     paths:
       - "app/**"
       - "*.gradle.kts"
       - "gradle.properties"
-      - ".github/workflows/build-apk.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -61,16 +68,37 @@ jobs:
       - name: Run JVM unit tests
         run: gradle --no-daemon testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Verify Release applicationId remains production identity
+        run: gradle --no-daemon :app:verifyReleaseApplicationId
+
+      - name: Build QA Debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Verify APK output
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify QA Debug APK applicationId and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
 
-      - name: Upload debug APK
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK_ROOT"
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$AAPT"
+          test -x "$APKSIGNER"
+
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.orbit.audio.debug'"
+          echo "Verified QA Debug APK applicationId: com.orbit.audio.debug"
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          echo "QA Debug APK signature verification: PASS"
+
+      - name: Upload QA Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ORBIT-VOICE-p0-2-debug-apk
+          name: ORBIT-AUDIO-P0-3A-QA-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -85,7 +113,7 @@ jobs:
 
   instrumentation:
     needs: build
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_android_instrumentation) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/p0-2-audio-persistence') }}
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_android_instrumentation) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/p0-2-audio-persistence' || github.ref == 'refs/heads/feat/p0-3a-media3-playback-service')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -115,10 +143,10 @@ jobs:
             echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
           fi
 
-      - name: Run Android Keystore instrumentation tests
+      - name: Run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_2
@@ -128,4 +156,244 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           emulator-boot-timeout: 1200
           disable-animations: true
-          script: gradle --no-daemon connectedDebugAndroidTest
+          script: |
+            # Install both APKs before preparing the runtime-permission state.
+            # Revoking POST_NOTIFICATIONS after Instrumentation starts kills the
+            # target app process and therefore terminates AndroidJUnitRunner.
+            gradle --no-daemon installDebug installDebugAndroidTest
+            adb shell pm revoke com.orbit.audio.debug android.permission.POST_NOTIFICATIONS
+            echo "Prepared POST_NOTIFICATIONS=denied before starting Instrumentation."
+
+            adb logcat -c
+            # Run tests, dump the buffered Logcat afterwards, and preserve the
+            # original Gradle exit code so diagnostics cannot mask test failures.
+            gradle --no-daemon connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest; test_exit_code=$?; adb logcat -d -v threadtime > "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" 2>&1; exit "$test_exit_code"
+
+      - name: Collect Instrumentation diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_ROOT="app/build/outputs/androidTest-results/connected"
+          REPORT_ROOT="app/build/reports/androidTests/connected"
+          DIAG_DIR="$RUNNER_TEMP/orbit-instrumentation-diagnostics"
+          mkdir -p "$DIAG_DIR/junit-xml" "$DIAG_DIR/html-report"
+
+          # Copy only JUnit XML files, preserving their relative directory structure.
+          if [ -d "$SOURCE_ROOT" ]; then
+            while IFS= read -r -d '' xml_file; do
+              relative_path="${xml_file#"$SOURCE_ROOT"/}"
+              mkdir -p "$DIAG_DIR/junit-xml/$(dirname "$relative_path")"
+              cp "$xml_file" "$DIAG_DIR/junit-xml/$relative_path"
+            done < <(find "$SOURCE_ROOT" -type f -name 'TEST-*.xml' -print0)
+          fi
+
+          # Keep the complete connected HTML report tree and its local CSS/JS/assets.
+          # This source is the HTML report root, not the raw test-results directory.
+          if [ -d "$REPORT_ROOT" ]; then
+            cp -a "$REPORT_ROOT/." "$DIAG_DIR/html-report/"
+          fi
+
+          # Filter the raw device log around the SecureCredentialStore target test.
+          # Only the filtered, uniformly redacted output is placed in the artifact.
+          if [ -f "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" ]; then
+            python3 - "$RUNNER_TEMP/orbit-instrumentation-logcat.raw" "$DIAG_DIR/instrumentation-logcat-filtered.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          source = Path(sys.argv[1])
+          destination = Path(sys.argv[2])
+          lines = source.read_text(errors="replace").splitlines()
+
+          target = "missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain"
+          timestamp_re = re.compile(r"^(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})")
+          threadtime_re = re.compile(
+              r"^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+([^:]+):"
+          )
+          zygote_process_re = re.compile(r"Process\s+(\d+)\s+(?:exited|killed)", re.IGNORECASE)
+
+          def parse_timestamp(line):
+              match = timestamp_re.match(line)
+              if not match:
+                  return None
+              month, day, hour, minute, second, millis = map(int, match.groups())
+              try:
+                  from datetime import datetime
+                  return datetime(2000, month, day, hour, minute, second, millis * 1000)
+              except ValueError:
+                  return None
+
+          def pid_and_tag(line):
+              match = threadtime_re.match(line)
+              if not match:
+                  return None, None
+              return int(match.group(1)), match.group(4).strip()
+
+          start_candidates = [
+              i for i, line in enumerate(lines)
+              if target in line and "started:" in line
+          ]
+          if not start_candidates:
+              start_candidates = [i for i, line in enumerate(lines) if target in line]
+          if not start_candidates:
+              destination.write_text(
+                  "Target test marker was not present in raw Logcat; no unrelated logs were included.\n"
+              )
+              raise SystemExit(0)
+
+          start = start_candidates[0]
+          start_time = parse_timestamp(lines[start])
+          if start_time is None:
+              destination.write_text(
+                  "Target test marker had a missing or invalid timestamp; bounded Logcat extraction was unavailable and no raw log was uploaded.\n"
+              )
+              raise SystemExit(0)
+
+          # At most 10 seconds before and 180 seconds after target start.
+          # Missing/invalid timestamps are excluded and cannot extend the window.
+          eligible = {}
+          for i, line in enumerate(lines):
+              stamp = parse_timestamp(line)
+              if stamp is None:
+                  continue
+              delta = (stamp - start_time).total_seconds()
+              # Logcat omits the year. Try both possible calendar-year lengths
+              # so leap and non-leap Dec/Jan rollovers are handled without guessing.
+              if delta < -43200:
+                  candidates = (
+                      delta + 365 * 24 * 60 * 60,
+                      delta + 366 * 24 * 60 * 60,
+                  )
+                  valid = [value for value in candidates if -10 <= value <= 180]
+                  if not valid:
+                      continue
+                  delta = min(valid, key=abs)
+              elif delta > 43200:
+                  candidates = (
+                      delta - 365 * 24 * 60 * 60,
+                      delta - 366 * 24 * 60 * 60,
+                  )
+                  valid = [value for value in candidates if -10 <= value <= 180]
+                  if not valid:
+                      continue
+                  delta = min(valid, key=abs)
+              if -10 <= delta <= 180:
+                  eligible[i] = delta
+
+          if start not in eligible:
+              eligible[start] = 0.0
+
+          # Discover process IDs from actual threadtime records; never hard-code PIDs.
+          process_ids = set()
+          target_pid, _ = pid_and_tag(lines[start])
+          if target_pid is not None:
+              process_ids.add(target_pid)
+
+          for i in eligible:
+              line = lines[i]
+              line_pid, tag = pid_and_tag(line)
+              if tag and tag.lower() == "app_process" and line_pid is not None:
+                  process_ids.add(line_pid)
+              zygote_match = zygote_process_re.search(line)
+              if zygote_match:
+                  process_ids.add(int(zygote_match.group(1)))
+
+          relevant = re.compile(
+              r"missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain|"
+              r"SecureCredentialStoreInstrumentedTest|"
+              r"TestRunner|INSTRUMENTATION_(?:STATUS|RESULT|CODE|FAILED)|"
+              r"app_process|System\.exit called|VM exiting|"
+              r"Zygote|Process\s+\d+\s+(?:exited|killed)|"
+              r"ActivityManager|ActivityTaskManager|"
+              r"AndroidRuntime|FATAL EXCEPTION|"
+              r"AndroidKeyStore|KeyStore|keystore|"
+              r"Exception|Error|Caused by:|\s+at\s+",
+              re.IGNORECASE
+          )
+
+          selected = set()
+          for i in eligible:
+              line = lines[i]
+              line_pid, _ = pid_and_tag(line)
+              is_related_process_event = (
+                  line_pid in process_ids
+                  or any(re.search(rf"\b{pid}\b", line) for pid in process_ids)
+              )
+              if relevant.search(line) or is_related_process_event:
+                  selected.update(
+                      j for j in range(max(0, i - 2), min(len(lines), i + 3))
+                      if j in eligible
+                  )
+
+          selected.add(start)
+          def redact(value):
+              # Apply to every emitted line, including stack frames and system logs.
+              patterns = [
+                (r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]"),
+                (r"(?i)\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret)\b(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]"),
+                (r"(?i)([?&](?:token|key|password|secret|auth|code|credential)=)[^&\s]+", r"\1[REDACTED]"),
+                  (r"(?i)(\b(?:eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", "[REDACTED_JWT]"),
+              ]
+              for pattern, replacement in patterns:
+                  value = re.sub(pattern, replacement, value)
+              return value
+
+          output = [
+              "# Filtered Logcat: SecureCredentialStore target-test window",
+              "# Includes matching test-runner, instrumentation, app_process, AndroidRuntime,",
+              "# Zygote, ActivityManager, Keystore, exception and adjacent context records.",
+              "# All emitted lines pass through the same credential/token redaction function.",
+          ]
+          output.extend(redact(lines[i]) for i in sorted(selected))
+          destination.write_text("\n".join(output) + "\n")
+          PY
+          else
+            printf '%s\n' "Raw Logcat file was not produced; no raw log was uploaded." > "$DIAG_DIR/instrumentation-logcat-filtered.txt"
+          fi
+
+          cat > "$DIAG_DIR/README.txt" <<'EOF'
+          ORBIT-VOICE Instrumentation Diagnostics
+
+          Artifact contents:
+          - junit-xml/: only files named TEST-*.xml, with their original relative
+            directory structure preserved.
+          - html-report/: the connected Android HTML report and its local HTML,
+            CSS, JavaScript, and report assets, when generated.
+          - instrumentation-logcat-filtered.txt: a bounded Logcat excerpt centered
+            on SecureCredentialStoreInstrumentedTest.missingKeystoreKeyDoesNotCrashAndRequiresPasswordAgain.
+          - README.txt: this file.
+
+          Logcat collection and privacy:
+          - The excerpt is selected by the target test's timestamp and a maximum
+            180-second window, then narrowed to target/test-runner/instrumentation,
+            app_process, AndroidRuntime, Zygote, ActivityManager, Android Keystore,
+            exception/stack and adjacent context records.
+          - Selection is not limited to the application package or one PID/tag.
+          - Every emitted Logcat line is passed through the same credential/token
+            redaction function before upload.
+          - The raw device Logcat and unrelated per-test Logcat files are not
+            included in this Artifact.
+          - Redaction is pattern-based and cannot guarantee removal of every
+            possible secret or personal-data format; review the filtered output
+            before sharing it outside the project.
+
+          Test behavior:
+          - The original command remains:
+            gradle --no-daemon connectedDebugAndroidTest
+          - Test failure continues to propagate as a failed Instrumentation Job.
+          - This collection step runs with if: always() and does not alter test
+            execution, skip tests, or suppress the test exit code.
+
+          Retention:
+          - GitHub Actions Artifact retention is configured for 7 days.
+          EOF
+
+      - name: Upload Instrumentation diagnostic artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ORBIT-VOICE-Instrumentation-Diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-instrumentation-diagnostics/
+          if-no-files-found: error
+          retention-days: 7

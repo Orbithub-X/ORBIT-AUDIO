@@ -1,14 +1,27 @@
 package com.orbit.voice
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
-import android.media.MediaPlayer
+import android.content.ComponentName
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -84,11 +98,53 @@ private fun OrbitVoiceApp() {
     val operationTotalProgress by operationController.totalProgress.collectAsState()
     val activeContentId by operationController.contentId.collectAsState()
     var authenticated by remember { mutableStateOf(false) }
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var progress by remember { mutableIntStateOf(0) }
-    var totalProgress by remember { mutableIntStateOf(0) }
+    var notificationPermissionGranted by remember {
+        mutableStateOf(
+            NotificationPermissionRules.ordinaryNotificationsAllowed(
+                Build.VERSION.SDK_INT,
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            )
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPermissionGranted = granted
+        status = if (granted) "通知权限已开启" else "普通通知权限未获授权；媒体会话通知仍由系统按媒体会话规则处理"
+    }
+    val playbackController = remember(context, audioRepository) {
+        PlaybackController(context, PlaybackQueueFactory(audioRepository))
+    }
+    val mediaController by playbackController.mediaController.collectAsState()
+    val playbackSnapshot by playbackController.playbackState.collectAsState()
+    var speedMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(playbackController) {
+        playbackController.connect()
+        onDispose { playbackController.disconnect() }
+    }
+
+    // Restore the most recent valid position, but never resume audio automatically.
+    LaunchedEffect(playbackController) {
+        val progressStore = PlaybackProgressStore(AudioDatabase.getInstance(context), audioRepository)
+        val saved = withContext(Dispatchers.IO) { progressStore.getMostRecentRestorable() }
+        val connected = playbackController.mediaController.first { it != null }
+            ?: return@LaunchedEffect
+        val activeMediaId = connected.currentMediaItem?.mediaId
+        if (activeMediaId != null) {
+            // A surviving MediaSessionService may still be playing. Never replace
+            // its live queue with a stale Room checkpoint during Activity recreation.
+            PlaybackStateRules.articleIdFromMediaId(activeMediaId)?.let { activeArticleId ->
+                selectedItemId = activeArticleId
+                screen = OrbitScreen.DETAIL
+            }
+        } else if (saved != null && playbackController.restore(saved)) {
+            selectedItemId = saved.article.id
+            screen = OrbitScreen.DETAIL
+            status = "已恢复上次播放位置，点击继续即可播放"
+        }
+    }
 
     // Coalesced startup recovery uses the same process-wide gate as writes and deletes.
     LaunchedEffect(audioRepository, operationController) {
@@ -160,6 +216,17 @@ private fun OrbitVoiceApp() {
         ) {
             Text("ORBIT VOICE", style = MaterialTheme.typography.headlineMedium)
             Text("中文 AI 朗读 · 分段生成 MP3")
+            if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("开启通知权限以接收普通应用通知", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }) { Text("开启通知") }
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { screen = OrbitScreen.GENERATE }) {
@@ -400,7 +467,7 @@ private fun OrbitVoiceApp() {
                                         }) { Text("查看分段") }
                                         OutlinedButton(
                                             onClick = { deleteTarget = item },
-                                            enabled = !busy
+                                            enabled = !busy && mediaController != null
                                         ) { Text("删除") }
                                     }
                                 }
@@ -418,6 +485,24 @@ private fun OrbitVoiceApp() {
                         Text(
                             "${formatTime(selectedItem.createdAt)} · ${selectedItem.completedSegments}/${selectedItem.totalSegments} 段 · ${statusLabel(selectedItem.status)}",
                             style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(
+                            enabled = mediaController != null,
+                            onClick = {
+                                scope.launch {
+                                    val started = runCatching {
+                                        playbackController.playArticle(selectedItem.id)
+                                    }.getOrDefault(false)
+                                    status = if (started) "正在连续播放全文" else "没有可播放的有效分段"
+                                }
+                            }
+                        ) { Text("播放全文") }
+                        PlaybackControls(
+                            playbackController = playbackController,
+                            controllerConnected = mediaController != null,
+                            snapshot = playbackSnapshot,
+                            speedMenuExpanded = speedMenuExpanded,
+                            onSpeedMenuExpanded = { speedMenuExpanded = it }
                         )
                         if (selectedSegments.isEmpty()) {
                             Text("尚无成功保存的音频分段。")
@@ -446,15 +531,16 @@ private fun OrbitVoiceApp() {
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
                                                 onClick = {
                                                     scope.launch {
-                                                        val file = withContext(Dispatchers.IO) {
-                                                            audioRepository.resolvePlayableFile(segment)
+                                                        val started = runCatching {
+                                                            playbackController.playSegment(selectedItem.id, segment.segmentIndex)
+                                                        }.getOrElse {
+                                                            status = "播放失败：${it.message}"
+                                                            false
                                                         }
-                                                        if (file == null) {
-                                                            status = "音频文件不存在或校验失败，请检查音频库"
+                                                        status = if (started) {
+                                                            "正在播放第 ${segment.segmentIndex} 段及后续有效分段"
                                                         } else {
-                                                            playAudio(file, segment.segmentIndex, player) { player = it }
-                                                                .onSuccess { status = "正在播放第 ${segment.segmentIndex} 段" }
-                                                                .onFailure { status = "播放失败：${it.message}" }
+                                                            "没有可播放的有效分段，或播放器服务尚未连接"
                                                         }
                                                     }
                                                 }
@@ -506,10 +592,11 @@ private fun OrbitVoiceApp() {
                     val target = deleteTarget ?: return@TextButton
                     operationController.runExclusive(scope) {
                         try {
-                            if (selectedItemId == target.id) {
-                                player?.release()
-                                player = null
+                            if (mediaController == null) {
+                                throw IllegalStateException("播放器服务尚未连接，暂不能安全删除")
                             }
+                            // Detach matching service media before deleting its backing files.
+                            playbackController.clearIfPlayingArticleAndAwait(target.id)
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
                             if (selectedItemId == target.id) {
                                 selectedItemId = null
@@ -517,7 +604,15 @@ private fun OrbitVoiceApp() {
                             }
                             status = "音频及其分段已删除"
                         } catch (error: Exception) {
-                            status = "删除失败：${error.message ?: "请重试"}"
+                            val readBack = withContext(Dispatchers.IO) {
+                                runCatching { audioRepository.reconcile() }
+                                runCatching { audioRepository.getItem(target.id) }
+                            }
+                            status = when {
+                                readBack.isFailure -> "删除失败，无法重新读取音频记录：${error.message ?: "请重试"}"
+                                readBack.getOrNull() == null -> "音频记录已不存在；已重新核对音频库"
+                                else -> "删除失败，记录仍存在：${error.message ?: "请重试"}"
+                            }
                         } finally {
                             deleteTarget = null
                         }
@@ -530,35 +625,84 @@ private fun OrbitVoiceApp() {
         )
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            player?.release()
-            player = null
+}
+
+@Composable
+private fun PlaybackControls(
+    playbackController: PlaybackController,
+    controllerConnected: Boolean,
+    snapshot: PlaybackUiState,
+    speedMenuExpanded: Boolean,
+    onSpeedMenuExpanded: (Boolean) -> Unit
+) {
+    val duration = snapshot.durationMs
+    val remaining = PlaybackStateRules.remainingDurationMs(duration, snapshot.currentPositionMs)
+    val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val hasMedia = snapshot.mediaId != null
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("播放控制", style = MaterialTheme.typography.titleMedium)
+            Text(when {
+                !hasMedia -> "当前没有播放内容"
+                snapshot.isPlaying -> "正在播放"
+                snapshot.playbackState == Player.STATE_ENDED -> "播放完成"
+                snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"
+                else -> "已暂停"
+            }, style = MaterialTheme.typography.bodySmall)
+            var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
+            var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
+            LaunchedEffect(progress, isDragging) {
+                if (!isDragging) sliderValue = progress
+            }
+            Slider(
+                value = sliderValue,
+                onValueChange = { fraction ->
+                    sliderValue = fraction
+                    isDragging = true
+                },
+                onValueChangeFinished = {
+                    if (duration != null && duration > 0L) {
+                        playbackController.seekTo((sliderValue * duration).toLong())
+                    }
+                    isDragging = false
+                },
+                enabled = controllerConnected && duration != null && duration > 0L
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
+                Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToPrevious() }) { Text("上一段") }
+                Button(enabled = controllerConnected && hasMedia, onClick = {
+                    if (snapshot.isPlaying) playbackController.pause() else {
+                        if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
+                        playbackController.play()
+                    }
+                }) { Text(if (snapshot.isPlaying) "暂停" else "继续") }
+                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToNext() }) { Text("下一段") }
+                Box {
+                    OutlinedButton(enabled = controllerConnected, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.2f".format(snapshot.speed)}x") }
+                    DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { onSpeedMenuExpanded(false) }) {
+                        PlaybackStateRules.supportedSpeeds.forEach { speed ->
+                            DropdownMenuItem(text = { Text("${"%.2f".format(speed)}x") }, onClick = {
+                                playbackController.setPlaybackSpeed(speed)
+                                onSpeedMenuExpanded(false)
+                            })
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-private fun playAudio(
-    file: File,
-    segmentIndex: Int,
-    previousPlayer: MediaPlayer?,
-    onPlayerChanged: (MediaPlayer?) -> Unit
-): Result<Unit> = runCatching {
-    previousPlayer?.release()
-    val mediaPlayer = MediaPlayer()
-    onPlayerChanged(mediaPlayer)
-    mediaPlayer.setDataSource(file.absolutePath)
-    mediaPlayer.setOnPreparedListener { prepared -> prepared.start() }
-    mediaPlayer.setOnCompletionListener { completed ->
-        completed.release()
-        onPlayerChanged(null)
-    }
-    mediaPlayer.setOnErrorListener { failed, _, _ ->
-        failed.release()
-        onPlayerChanged(null)
-        true
-    }
-    mediaPlayer.prepareAsync()
+private fun formatDuration(durationMs: Long): String {
+    val seconds = durationMs.coerceAtLeast(0L) / 1000L
+    val hours = seconds / 3600L
+    val minutes = (seconds % 3600L) / 60L
+    val remainder = seconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, remainder) else "%02d:%02d".format(minutes, remainder)
 }
 
 private fun authenticate(base: String, password: String): AuthResult {

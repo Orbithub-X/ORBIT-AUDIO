@@ -107,6 +107,71 @@ class AudioRepositoryInstrumentedTest {
 
 
     @Test
+    fun playbackQueueSortsCompletedSegmentsAndSkipsMissingFiles() = runBlocking {
+        withRepository("audio-playback-queue.db") { _, store, repository ->
+            val item = repository.createItem("队列排序", 3)
+            repository.saveSegment(item.id, 1, validMp3())
+            repository.saveSegment(item.id, 2, validMp3())
+            repository.saveSegment(item.id, 3, validMp3())
+            val segments = repository.getSegments(item.id)
+            store.resolveRelativePath(segments.first { it.segmentIndex == 2 }.relativePath).delete()
+
+            val queue = PlaybackQueueFactory(repository).buildArticleQueue(item.id, 2)
+            assertNotNull(queue)
+            assertEquals(
+                listOf(
+                    PlaybackStateRules.mediaId(item.id, 1),
+                    PlaybackStateRules.mediaId(item.id, 3)
+                ),
+                queue?.items?.map { it.mediaId }
+            )
+            assertEquals(1, queue?.startIndex)
+        }
+    }
+
+    @Test
+    fun progressRestoreFallsBackToNearestRemainingPlayableSegment() = runBlocking {
+        withRepository("audio-playback-progress-fallback.db") { db, store, repository ->
+            val item = repository.createItem("最近有效分段", 3)
+            repository.saveSegment(item.id, 1, validMp3())
+            repository.saveSegment(item.id, 2, validMp3())
+            repository.saveSegment(item.id, 3, validMp3())
+            val second = repository.getSegments(item.id).first { it.segmentIndex == 2 }
+            store.resolveRelativePath(second.relativePath).delete()
+
+            val progressStore = PlaybackProgressStore(db, repository)
+            progressStore.save(item.id, 2, 18_000L, 1.25f, false)
+            val restored = progressStore.getMostRecentRestorable()
+
+            assertNotNull(restored)
+            assertEquals(1, restored?.segment?.segmentIndex)
+            assertEquals(0L, restored?.progress?.positionMs)
+            assertFalse(restored?.progress?.wasPlaying ?: true)
+        }
+    }
+
+    @Test
+    fun playbackProgressPersistsRestoresAndCascadesOnArticleDeletion() = runBlocking {
+        withRepository("audio-playback-progress.db") { db, _, repository ->
+            val item = repository.createItem("进度恢复", 2)
+            repository.saveSegment(item.id, 1, validMp3())
+            repository.saveSegment(item.id, 2, validMp3())
+            val store = PlaybackProgressStore(db, repository)
+            store.save(item.id, 2, 23_456L, 1.5f, false)
+
+            val restored = store.getMostRecentRestorable()
+            assertNotNull(restored)
+            assertEquals(2, restored?.segment?.segmentIndex)
+            assertEquals(23_456L, restored?.progress?.positionMs)
+            assertEquals(1.5f, restored?.progress?.playbackSpeed)
+            assertFalse(restored?.progress?.wasPlaying ?: true)
+
+            repository.deleteItem(item.id)
+            assertEquals(null, store.get(item.id))
+        }
+    }
+
+    @Test
     fun roomAudioPersistenceDoesNotChangeP01EncryptedCredentials() = runBlocking {
         val credentials = SecureCredentialStore(context)
         val name = "audio-p0-1-compatibility.db"
