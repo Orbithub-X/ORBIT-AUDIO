@@ -17,3 +17,6 @@
 # Preserve useful stack trace locations without keeping application code.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Verified by the Release signing isolation workflow, which builds the
+# minified Release APK and runs apksigner verification in CI.
