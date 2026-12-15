@@ -132,6 +132,9 @@ class PlaybackService : MediaSessionService() {
                 true
             )
             setHandleAudioBecomingNoisy(true)
+            // Headset and notification previous must always go to the previous
+            // segment, not restart the current one after a few seconds.
+            setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             addListener(progressListener)
         }
         player = exoPlayer
