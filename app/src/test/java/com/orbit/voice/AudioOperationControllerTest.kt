@@ -18,15 +18,18 @@ class AudioOperationControllerTest {
     fun pauseGateBlocksUntilResumedAndCancelReleasesIt() = runTest {
         val controller = AudioOperationController(backgroundScope)
         val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
         var proceeded = false
         assertTrue(controller.startGeneration(backgroundScope) {
             entered.complete(Unit)
+            release.await()
             controller.awaitIfPaused()
             proceeded = true
         })
         runCurrent()
         entered.await()
         controller.pauseGeneration()
+        release.complete(Unit)
         runCurrent()
         assertTrue(controller.paused.value)
         assertFalse(proceeded)
