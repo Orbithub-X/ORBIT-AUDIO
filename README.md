@@ -73,3 +73,7 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 - 请使用 HTTPS Worker 地址。
 - 当前版本没有账号系统、云端历史记录或整篇音频合并。Worker 内置基础限流：同一 IP 十分钟内认证失败超过 10 次或语音生成超过 60 次会返回 429。该限流是单实例尽力而为，不是全局硬配额；如需更强防护，可再在 Cloudflare 层配置 Rate Limiting。错误响应不返回上游详情、密钥或密码。部署后可用 `node --test backend/test/rate-limit.test.mjs` 运行后端限流测试。
 - 免费模型的可用性、排队和限流由上游服务决定。
+
+## 数据导出和迁移
+
+在「音频库」页面可以导出全部文章、分段状态、播放进度和 MP3 为 ZIP 数据包，也可以导入数据包。数据包不包含 Worker 地址和访问密码，导入不会覆盖现有文章。旧 Debug 版迁移到 Release 版的完整步骤见 [docs/DATA_MIGRATION.md](docs/DATA_MIGRATION.md)。

@@ -110,6 +110,59 @@ private fun OrbitVoiceApp() {
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     val scope = rememberCoroutineScope()
+    var transferBusy by remember { mutableStateOf(false) }
+    val dataTransferManager = remember(context) { DataTransferManager(context) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        transferBusy = true
+        status = "正在导出数据包…"
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("无法打开所选导出位置")
+                    output.use { dataTransferManager.exportTo(it) }
+                }
+                status = if (result.missingFileCount > 0) {
+                    "导出完成：${result.itemCount} 篇文章，${result.segmentFileCount} 个 MP3。另有 ${result.missingFileCount} 个已完成分段文件缺失，已在数据包中标记。"
+                } else {
+                    "导出完成：${result.itemCount} 篇文章，${result.segmentFileCount} 个 MP3。"
+                }
+            } catch (error: Exception) {
+                status = "导出失败：${error.message ?: "未知错误"}"
+            } finally {
+                transferBusy = false
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        transferBusy = true
+        status = "正在校验并导入数据包…"
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("无法打开所选数据包")
+                    input.use { dataTransferManager.importFrom(it) }
+                }
+                status = if (result.duplicateCount > 0) {
+                    "导入完成：新增 ${result.itemCount} 篇文章和 ${result.segmentFileCount} 个 MP3。其中 ${result.duplicateCount} 篇与现有文章同源，已生成导入副本，没有覆盖原数据。"
+                } else {
+                    "导入完成：新增 ${result.itemCount} 篇文章和 ${result.segmentFileCount} 个 MP3。"
+                }
+                screen = OrbitScreen.LIBRARY
+            } catch (error: Exception) {
+                status = "导入失败，现有数据未被修改：${error.message ?: "未知错误"}"
+            } finally {
+                transferBusy = false
+            }
+        }
+    }
     DisposableEffect(playbackController) {
         playbackController.connect()
         onDispose { playbackController.disconnect() }
@@ -504,6 +557,23 @@ private fun OrbitVoiceApp() {
 
                 OrbitScreen.LIBRARY -> {
                     Text("本地音频库", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "迁移数据：旧版导出 ZIP 数据包，再在新版导入。数据包不包含 Worker 地址和访问密码。导入不会覆盖现有文章。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !busy && !transferBusy,
+                            onClick = { exportLauncher.launch("orbit-audio-data.zip") }
+                        ) { Text(if (transferBusy) "处理中…" else "导出全部数据") }
+                        OutlinedButton(
+                            enabled = !busy && !transferBusy,
+                            onClick = {
+                                importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            }
+                        ) { Text("导入数据包") }
+                    }
+                    Text(status, style = MaterialTheme.typography.bodySmall)
                     if (audioItems.isEmpty()) {
                         Text("这里还没有音频。先粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。")
                         Button(onClick = { screen = OrbitScreen.GENERATE }) { Text("创建第一篇朗读") }
