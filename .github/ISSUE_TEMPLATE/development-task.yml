@@ -1,0 +1,46 @@
+name: 开发任务
+description: 记录一个可以独立开发、测试和验收的 ORBIT VOICE 任务
+title: "[任务] "
+labels: []
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 完成后用户能得到什么结果？
+      placeholder: 例如：失败的音频分段可以单独重试，不需要整篇文章重新生成。
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景和现状
+      description: 为什么要做？现在的问题是什么？
+    validations:
+      required: false
+  - type: textarea
+    id: scope
+    attributes:
+      label: 本次范围
+      description: 本次要改什么？明确不改什么？
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 怎样才算完成？请写成可以逐项检查的条件。
+      placeholder: |
+        - [ ] 条件一
+        - [ ] 条件二
+        - [ ] GitHub Actions 测试通过
+        - [ ] 手机安装 APK 后检查通过
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: 风险和限制
+      description: 是否涉及数据、播放、文件、权限、凭据、后端接口或发布签名？
+    validations:
+      required: false
