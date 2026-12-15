@@ -51,6 +51,9 @@ interface AudioDao {
     @Query("SELECT * FROM audio_segments WHERE audioItemId = :audioItemId AND segmentIndex = :segmentIndex LIMIT 1")
     suspend fun getSegment(audioItemId: String, segmentIndex: Int): AudioSegmentEntity?
 
+    @Query("SELECT * FROM audio_segments ORDER BY audioItemId ASC, segmentIndex ASC")
+    suspend fun getAllSegments(): List<AudioSegmentEntity>
+
     @Query("SELECT COUNT(*) FROM audio_segments WHERE audioItemId = :audioItemId AND status = :status")
     suspend fun countSegments(audioItemId: String, status: String): Int
 

@@ -16,6 +16,9 @@ interface PlaybackProgressDao {
     @Query("SELECT * FROM playback_progress ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getMostRecent(): PlaybackProgressEntity?
 
+    @Query("SELECT * FROM playback_progress")
+    suspend fun getAll(): List<PlaybackProgressEntity>
+
     @Query("DELETE FROM playback_progress WHERE audioItemId = :audioItemId")
     suspend fun delete(audioItemId: String)
 }
