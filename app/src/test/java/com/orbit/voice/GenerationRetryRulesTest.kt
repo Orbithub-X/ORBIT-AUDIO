@@ -16,6 +16,16 @@ class GenerationRetryRulesTest {
     }
 
     @Test
+    fun longTextSplitsOnFailureWithinDepthLimit() {
+        assertTrue(GenerationRetryRules.shouldSplitOnFailure(1800, 0))
+        assertTrue(GenerationRetryRules.shouldSplitOnFailure(900, 1))
+        assertFalse(GenerationRetryRules.shouldSplitOnFailure(600, 0))
+        assertFalse(GenerationRetryRules.shouldSplitOnFailure(1800, 2))
+        assertEquals(900, GenerationRetryRules.splitTargetLength(1800))
+        assertEquals(400, GenerationRetryRules.splitTargetLength(700))
+    }
+
+    @Test
     fun retryDelayBacksOffByAttempt() {
         assertEquals(2_000L, GenerationRetryRules.delayMs(1))
         assertEquals(4_000L, GenerationRetryRules.delayMs(2))

@@ -78,7 +78,7 @@ private fun OrbitVoiceApp() {
     var passwordVisible by remember { mutableStateOf(false) }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
-    var chunkSize by remember { mutableStateOf("1800") }
+    var chunkSize by remember { mutableStateOf("1200") }
     var status by remember { mutableStateOf("正在读取本地配置…") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
@@ -252,7 +252,7 @@ private fun OrbitVoiceApp() {
         }
     }
 
-    suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
+    suspend fun generateBytesWithRetry(segmentIndex: Int, text: String, depth: Int = 0): ByteArray {
         var lastError: Exception? = null
         for (attempt in 1..GenerationRetryRules.MAX_ATTEMPTS) {
             if (operationController.paused.value) {
@@ -260,16 +260,9 @@ private fun OrbitVoiceApp() {
             }
             operationController.awaitIfPaused()
             try {
-                withContext(Dispatchers.IO) {
-                    audioRepository.recordSegmentAttempt(itemId, segmentIndex)
-                }
-                val bytes = withContext(Dispatchers.IO) {
+                return withContext(Dispatchers.IO) {
                     WorkerApiClient.requestTts(serverUrl, password, text)
                 }
-                withContext(Dispatchers.IO) {
-                    audioRepository.saveSegment(itemId, segmentIndex, bytes)
-                }
-                return true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -289,14 +282,50 @@ private fun OrbitVoiceApp() {
                 }
             }
         }
-        withContext(Dispatchers.IO) {
-            audioRepository.markSegmentFailed(
-                itemId,
-                segmentIndex,
-                lastError?.message ?: "生成失败，请稍后重试"
+        // Long segments fail more often on the upstream free model. Instead of
+        // giving up, split the text into smaller pieces, generate each piece,
+        // and concatenate the MP3 frames into one segment file.
+        if (GenerationRetryRules.shouldSplitOnFailure(text.length, depth)) {
+            val pieces = TextSegmenter.splitText(
+                text,
+                GenerationRetryRules.splitTargetLength(text.length)
             )
+            if (pieces.size > 1) {
+                operationController.updateStatus(
+                    "第 $segmentIndex 段较长生成失败，正在拆成 ${pieces.size} 小段自动重试…"
+                )
+                val combined = java.io.ByteArrayOutputStream()
+                for (piece in pieces) {
+                    combined.write(generateBytesWithRetry(segmentIndex, piece, depth + 1))
+                }
+                return combined.toByteArray()
+            }
         }
-        return false
+        throw lastError ?: IOException("生成失败，请稍后重试")
+    }
+
+    suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
+        return try {
+            withContext(Dispatchers.IO) {
+                audioRepository.recordSegmentAttempt(itemId, segmentIndex)
+            }
+            val bytes = generateBytesWithRetry(segmentIndex, text)
+            withContext(Dispatchers.IO) {
+                audioRepository.saveSegment(itemId, segmentIndex, bytes)
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            withContext(Dispatchers.IO) {
+                audioRepository.markSegmentFailed(
+                    itemId,
+                    segmentIndex,
+                    error.message ?: "生成失败，请稍后重试"
+                )
+            }
+            false
+        }
     }
 
     MaterialTheme {
@@ -451,7 +480,7 @@ private fun OrbitVoiceApp() {
                     OutlinedTextField(
                         value = chunkSize,
                         onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
-                        label = { Text("每段最大字符数（建议 1800）") },
+                        label = { Text("每段最大字符数（建议 1200，越小越稳定）") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -459,7 +488,7 @@ private fun OrbitVoiceApp() {
                         Button(
                             enabled = authenticated && !busy && article.isNotBlank(),
                             onClick = {
-                                val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1800
+                                val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1200
                                 val chunks = TextSegmenter.splitText(article, size)
                                 if (chunks.isEmpty()) {
                                     status = "没有可朗读的文本"
