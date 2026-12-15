@@ -62,8 +62,8 @@ export default {
           headers: {
             "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/Orbithub-X/ORBIT-VOICE",
-            "X-Title": "ORBIT VOICE",
+            "HTTP-Referer": "https://github.com/Orbithub-X/ORBIT-AUDIO",
+            "X-Title": "Orbit Audio",
           },
           body: JSON.stringify({ model: MODEL, input: body.text, response_format: "mp3" }),
         });

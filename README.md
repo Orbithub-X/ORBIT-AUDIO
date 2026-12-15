@@ -1,4 +1,4 @@
-# ORBIT VOICE
+# Orbit Audio
 
 独立 Android 中文 AI 朗读工具：粘贴文章、自动分段、调用 Fish Audio 生成 MP3、逐段播放并保存到手机。
 
@@ -38,7 +38,7 @@ APK 输出：
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-GitHub Actions 支持手动触发（Actions → Build Android APK → Run workflow），以及 Android 工程相关文件推送到 main 时自动构建。成功后在对应 Run 的 Artifacts 下载 `ORBIT-VOICE-debug-apk`。
+GitHub Actions 支持手动触发（Actions → Build Android APK → Run workflow），以及 Android 工程相关文件推送到 main 时自动构建。成功后在对应 Run 的 Artifacts 下载 `ORBIT-AUDIO-debug-apk`。
 
 ## Worker 部署
 

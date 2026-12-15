@@ -258,7 +258,7 @@ private fun OrbitVoiceApp() {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("ORBIT VOICE", style = MaterialTheme.typography.headlineMedium)
+            Text("Orbit Audio", style = MaterialTheme.typography.headlineMedium)
             Text("中文 AI 朗读 · 分段生成 MP3")
             if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
                 Row(
@@ -649,7 +649,7 @@ private fun OrbitVoiceApp() {
                                                         if (file == null) {
                                                             status = "音频文件不存在，无法导出"
                                                         } else {
-                                                            val name = "ORBIT-VOICE-${selectedItem.id.take(8)}-${segment.segmentIndex}-${System.currentTimeMillis()}.mp3"
+                                                            val name = "ORBIT-AUDIO-${selectedItem.id.take(8)}-${segment.segmentIndex}-${System.currentTimeMillis()}.mp3"
                                                             val uri = runCatching {
                                                                 withContext(Dispatchers.IO) { saveMp3(context, file, name) }
                                                             }.getOrNull()
@@ -883,7 +883,7 @@ private fun saveMp3(context: Context, file: File, name: String): Uri? {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
         if (Build.VERSION.SDK_INT >= 29) {
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ORBIT-VOICE")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ORBIT-AUDIO")
         }
     }
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null

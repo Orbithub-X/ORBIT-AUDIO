@@ -1,10 +1,10 @@
-# ORBIT VOICE 开发规则
+# Orbit Audio 开发规则
 
 本文件记录本仓库长期有效的开发约定。所有参与开发的人和 AI 助手在修改代码前都应先阅读本文件、README.md 和 docs/ROADMAP.md。
 
 ## 项目概况
 
-- 产品名称：ORBIT VOICE
+- 产品名称：Orbit Audio
 - 仓库名称：ORBIT-AUDIO
 - 当前版本：0.3.0
 - 平台：Android，minSdk 26，targetSdk 35，compileSdk 35
