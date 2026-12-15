@@ -94,6 +94,7 @@ private fun OrbitVoiceApp() {
     var status by remember { mutableStateOf("正在读取本地配置…") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
+    val generationPaused by operationController.paused.collectAsState()
     val operationStatus by operationController.status.collectAsState()
     val operationProgress by operationController.progress.collectAsState()
     val operationTotalProgress by operationController.totalProgress.collectAsState()
@@ -213,6 +214,10 @@ private fun OrbitVoiceApp() {
     suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
         var lastError: Exception? = null
         for (attempt in 1..GenerationRetryRules.MAX_ATTEMPTS) {
+            if (operationController.paused.value) {
+                operationController.updateStatus("已暂停。点继续后只生成未完成分段")
+            }
+            operationController.awaitIfPaused()
             try {
                 withContext(Dispatchers.IO) {
                     audioRepository.recordSegmentAttempt(itemId, segmentIndex)
@@ -479,10 +484,22 @@ private fun OrbitVoiceApp() {
                         OutlinedButton(
                             enabled = busy,
                             onClick = {
-                                operationController.cancelGeneration()
-                                operationController.updateStatus("正在停止后续生成…")
+                                if (generationPaused) {
+                                    operationController.resumeGeneration()
+                                    operationController.updateStatus("继续生成未完成分段…")
+                                } else {
+                                    operationController.pauseGeneration()
+                                    operationController.updateStatus("将在当前分段结束后暂停…")
+                                }
                             }
-                        ) { Text("停止") }
+                        ) { Text(if (generationPaused) "继续" else "暂停") }
+                        OutlinedButton(
+                            enabled = busy,
+                            onClick = {
+                                operationController.cancelGeneration()
+                                operationController.updateStatus("正在取消生成，已成功分段会保留…")
+                            }
+                        ) { Text("取消生成") }
                     }
                     Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
                     if (busy) {
@@ -556,6 +573,64 @@ private fun OrbitVoiceApp() {
                             speedMenuExpanded = speedMenuExpanded,
                             onSpeedMenuExpanded = { speedMenuExpanded = it }
                         )
+                        run {
+                            val done = selectedSegments.count { it.status == AudioSegmentStatus.COMPLETED }
+                            val failed = selectedSegments.count { it.status == AudioSegmentStatus.FAILED }
+                            val waiting = selectedSegments.size - done - failed
+                            Text(
+                                "共 ${selectedSegments.size} 段：已完成 $done 段，失败 $failed 段，等待 $waiting 段",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            val unfinished = selectedSegments.filter {
+                                it.status != AudioSegmentStatus.COMPLETED && it.segmentText.isNotBlank()
+                            }
+                            if (unfinished.isNotEmpty()) {
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        if (!authenticated) {
+                                            status = "请先在开始朗读页验证 Worker 配置，再继续生成"
+                                            return@OutlinedButton
+                                        }
+                                        operationController.updateContentId(selectedItem.id)
+                                        operationController.updateProgress(0, unfinished.size)
+                                        operationController.updateStatus("继续生成未完成分段…")
+                                        operationController.startGeneration(scope) {
+                                            var failedCount = 0
+                                            try {
+                                                unfinished.forEachIndexed { index, segment ->
+                                                    operationController.updateStatus(
+                                                        "正在生成第 ${segment.segmentIndex} 段（${index + 1}/${unfinished.size}）…"
+                                                    )
+                                                    if (!generateSegmentWithRetry(
+                                                            selectedItem.id,
+                                                            segment.segmentIndex,
+                                                            segment.segmentText
+                                                        )
+                                                    ) failedCount++
+                                                    operationController.updateProgress(index + 1, unfinished.size)
+                                                }
+                                                withContext(Dispatchers.IO) {
+                                                    audioRepository.completeGeneration(selectedItem.id)
+                                                }
+                                                operationController.updateStatus(
+                                                    if (failedCount == 0) "未完成分段已全部生成"
+                                                    else "继续生成结束，仍有 $failedCount 段失败，可单独重试"
+                                                )
+                                            } catch (cancelled: CancellationException) {
+                                                withContext(NonCancellable + Dispatchers.IO) {
+                                                    runCatching {
+                                                        audioRepository.markGenerationInterrupted(selectedItem.id)
+                                                    }
+                                                }
+                                                operationController.updateStatus("已取消继续生成，已成功分段仍保留")
+                                                throw cancelled
+                                            }
+                                        }
+                                    }
+                                ) { Text("继续生成未完成（${unfinished.size} 段）") }
+                            }
+                        }
                         if (selectedSegments.isEmpty()) {
                             Text("尚无成功保存的音频分段。")
                         } else {

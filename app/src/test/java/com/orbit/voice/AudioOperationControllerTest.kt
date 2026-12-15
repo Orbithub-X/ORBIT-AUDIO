@@ -15,6 +15,28 @@ import org.junit.Test
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AudioOperationControllerTest {
     @Test
+    fun pauseGateBlocksUntilResumedAndCancelReleasesIt() = runTest {
+        val controller = AudioOperationController(backgroundScope)
+        val entered = CompletableDeferred<Unit>()
+        var proceeded = false
+        assertTrue(controller.startGeneration(backgroundScope) {
+            entered.complete(Unit)
+            controller.awaitIfPaused()
+            proceeded = true
+        })
+        runCurrent()
+        entered.await()
+        controller.pauseGeneration()
+        runCurrent()
+        assertTrue(controller.paused.value)
+        assertFalse(proceeded)
+        controller.resumeGeneration()
+        runCurrent()
+        assertTrue(proceeded)
+        assertFalse(controller.paused.value)
+    }
+
+    @Test
     fun cancellationKeepsBusyUntilNonCancellableCleanupFinishes() = runTest {
         val controller = AudioOperationController(backgroundScope)
         val entered = CompletableDeferred<Unit>()
