@@ -108,7 +108,7 @@ class AudioDatabaseInstrumentedTest {
             assertEquals("既有条目", preserved?.title)
             assertEquals("audio/legacy-item/segment_0001.mp3",
                 runBlocking { db.audioDao().getSegments("legacy-item") }.single().relativePath)
-            assertEquals(3, db.openHelper.readableDatabase.version)
+            assertEquals(4, db.openHelper.readableDatabase.version)
             val cursor = db.openHelper.readableDatabase.query(
                 "PRAGMA index_list('audio_items')", emptyArray()
             )
@@ -174,12 +174,80 @@ class AudioDatabaseInstrumentedTest {
             assertNotNull(item)
             assertEquals("v2 existing article", item?.title)
             assertEquals("audio/v2-item/segment_0001.mp3", segment.relativePath)
-            assertEquals(3, db.openHelper.readableDatabase.version)
+            assertEquals(4, db.openHelper.readableDatabase.version)
 
             val tables = db.openHelper.readableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='playback_progress'"
             )
             tables.use { assertTrue(it.moveToFirst()) }
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun migrationFromVersionThreePreservesRowsAndAddsRetryColumns() {
+        val name = "audio-migration-v3-v4-test.db"
+        context.deleteDatabase(name)
+        val file = context.getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(file, null)
+        legacy.execSQL(
+            """CREATE TABLE audio_items (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                totalSegments INTEGER NOT NULL,
+                completedSegments INTEGER NOT NULL
+            )"""
+        )
+        legacy.execSQL(
+            """CREATE TABLE audio_segments (
+                id TEXT NOT NULL PRIMARY KEY,
+                audioItemId TEXT NOT NULL,
+                segmentIndex INTEGER NOT NULL,
+                relativePath TEXT NOT NULL,
+                status TEXT NOT NULL,
+                fileSizeBytes INTEGER NOT NULL,
+                durationMs INTEGER,
+                createdAt INTEGER NOT NULL,
+                FOREIGN KEY(audioItemId) REFERENCES audio_items(id)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )"""
+        )
+        legacy.execSQL(
+            """CREATE TABLE playback_progress (
+                audioItemId TEXT NOT NULL PRIMARY KEY,
+                segmentIndex INTEGER NOT NULL,
+                positionMs INTEGER NOT NULL,
+                playbackSpeed REAL NOT NULL,
+                wasPlaying INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL,
+                FOREIGN KEY(audioItemId) REFERENCES audio_items(id)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )"""
+        )
+        legacy.execSQL("CREATE INDEX index_audio_items_updatedAt ON audio_items(updatedAt)")
+        legacy.execSQL("CREATE INDEX index_audio_segments_audioItemId ON audio_segments(audioItemId)")
+        legacy.execSQL("CREATE UNIQUE INDEX index_audio_segments_audioItemId_segmentIndex ON audio_segments(audioItemId, segmentIndex)")
+        legacy.execSQL("CREATE INDEX index_playback_progress_updatedAt ON playback_progress(updatedAt)")
+        legacy.execSQL("INSERT INTO audio_items VALUES ('v3-item','v3 existing article',10,20,'PARTIAL',2,1)")
+        legacy.execSQL("INSERT INTO audio_segments VALUES ('v3-item-1','v3-item',1,'audio/v3-item/segment_0001.mp3','COMPLETED',512,NULL,10)")
+        legacy.execSQL("INSERT INTO audio_segments VALUES ('v3-item-2','v3-item',2,'audio/v3-item/segment_0002.mp3','FAILED',0,NULL,10)")
+        legacy.version = 3
+        legacy.close()
+
+        val db = AudioDatabase.newDatabase(context, name)
+        try {
+            val segments = runBlocking { db.audioDao().getSegments("v3-item") }
+            assertEquals(2, segments.size)
+            assertEquals("", segments[1].segmentText)
+            assertEquals(0, segments[1].attemptCount)
+            assertEquals(null, segments[1].failureReason)
+            assertEquals(4, db.openHelper.readableDatabase.version)
         } finally {
             db.close()
             context.deleteDatabase(name)

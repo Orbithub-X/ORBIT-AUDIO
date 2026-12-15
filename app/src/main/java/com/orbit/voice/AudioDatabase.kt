@@ -60,7 +60,7 @@ interface AudioDao {
 
 @Database(
     entities = [AudioItemEntity::class, AudioSegmentEntity::class, PlaybackProgressEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AudioDatabase : RoomDatabase() {
@@ -108,6 +108,28 @@ abstract class AudioDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 4 stores each segment's source text and retry metadata so a
+         * failed segment can be regenerated after the process restarts.
+         * Existing rows receive blank text and are therefore not retryable.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE audio_segments ADD COLUMN segmentText TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL(
+                    "ALTER TABLE audio_segments ADD COLUMN failureReason TEXT"
+                )
+                database.execSQL(
+                    "ALTER TABLE audio_segments ADD COLUMN attemptCount INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL(
+                    "ALTER TABLE audio_segments ADD COLUMN lastAttemptAt INTEGER"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AudioDatabase? = null
 
@@ -120,7 +142,7 @@ abstract class AudioDatabase : RoomDatabase() {
 
         fun newDatabase(context: Context, databaseName: String): AudioDatabase =
             Room.databaseBuilder(context, AudioDatabase::class.java, databaseName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

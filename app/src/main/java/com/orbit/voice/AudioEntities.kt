@@ -1,5 +1,6 @@
 package com.orbit.voice
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -68,5 +69,9 @@ data class AudioSegmentEntity(
     val status: String,
     val fileSizeBytes: Long,
     val durationMs: Long?,
-    val createdAt: Long
+    val createdAt: Long,
+    @ColumnInfo(defaultValue = "''") val segmentText: String = "",
+    val failureReason: String? = null,
+    @ColumnInfo(defaultValue = "0") val attemptCount: Int = 0,
+    val lastAttemptAt: Long? = null
 )
