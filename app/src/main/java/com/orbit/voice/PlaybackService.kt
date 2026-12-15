@@ -4,6 +4,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.ForwardingPlayer
 import android.util.Log
 import android.os.Process
 import androidx.media3.exoplayer.ExoPlayer
@@ -136,7 +137,19 @@ class PlaybackService : MediaSessionService() {
         }
         player = exoPlayer
         controllerAuthorization = ControllerAuthorizationManager(this, packageName, Process.myUid())
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        // Headset and notification previous/next must always switch segments.
+        // The default seekToPrevious restarts the current item after a few
+        // seconds, which feels like the previous button does nothing.
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun seekToPrevious() {
+                exoPlayer.seekToPreviousMediaItem()
+            }
+
+            override fun seekToNext() {
+                exoPlayer.seekToNextMediaItem()
+            }
+        }
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(controllerAuthorization.callback)
             .build()
 
