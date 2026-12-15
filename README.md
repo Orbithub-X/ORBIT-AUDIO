@@ -71,5 +71,5 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 - APK 不包含 OpenRouter API Key；密钥只存在 Cloudflare Worker Secrets。
 - Worker 的 TTS 路由验证访问密码并限制单次文本长度。
 - 请使用 HTTPS Worker 地址。
-- 当前版本没有账号系统、云端历史记录、整篇音频合并或持久化限流。建议在 Cloudflare 层另行配置 Rate Limiting，以降低密码泄露后的滥用风险。
+- 当前版本没有账号系统、云端历史记录或整篇音频合并。Worker 内置基础限流：同一 IP 十分钟内认证失败超过 10 次或语音生成超过 60 次会返回 429。该限流是单实例尽力而为，不是全局硬配额；如需更强防护，可再在 Cloudflare 层配置 Rate Limiting。错误响应不返回上游详情、密钥或密码。部署后可用 `node --test backend/test/` 运行后端限流测试。
 - 免费模型的可用性、排队和限流由上游服务决定。
