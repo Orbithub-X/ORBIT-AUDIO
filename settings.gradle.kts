@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ORBIT-VOICE"
+rootProject.name = "ORBIT-AUDIO"
 include(":app")
