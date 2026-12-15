@@ -48,6 +48,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.TimeUnit
@@ -207,6 +208,49 @@ private fun OrbitVoiceApp() {
                 status = "本地保存的密码无法解密，可能因密钥丢失或数据损坏；请重新输入密码"
             }
         }
+    }
+
+    suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
+        var lastError: Exception? = null
+        for (attempt in 1..GenerationRetryRules.MAX_ATTEMPTS) {
+            try {
+                withContext(Dispatchers.IO) {
+                    audioRepository.recordSegmentAttempt(itemId, segmentIndex)
+                }
+                val bytes = withContext(Dispatchers.IO) {
+                    requestTts(serverUrl, password, text)
+                }
+                withContext(Dispatchers.IO) {
+                    audioRepository.saveSegment(itemId, segmentIndex, bytes)
+                }
+                return true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+                val transient = when (error) {
+                    is TtsRequestException -> GenerationRetryRules.isTransientHttp(error.statusCode)
+                    is IOException -> true
+                    else -> false
+                }
+                if (transient && attempt < GenerationRetryRules.MAX_ATTEMPTS) {
+                    operationController.updateStatus(
+                        "第 $segmentIndex 段暂时失败，正在自动重试（${attempt + 1}/${GenerationRetryRules.MAX_ATTEMPTS}）…"
+                    )
+                    delay(GenerationRetryRules.delayMs(attempt))
+                } else {
+                    break
+                }
+            }
+        }
+        withContext(Dispatchers.IO) {
+            audioRepository.markSegmentFailed(
+                itemId,
+                segmentIndex,
+                lastError?.message ?: "生成失败，请稍后重试"
+            )
+        }
+        return false
     }
 
     MaterialTheme {
@@ -383,28 +427,36 @@ private fun OrbitVoiceApp() {
                                     var contentId: String? = null
                                     try {
                                         val item = withContext(Dispatchers.IO) {
-                                            audioRepository.createItem(title, chunks.size)
+                                            audioRepository.createItem(title, chunks)
                                         }
                                         contentId = item.id
                                         operationController.updateContentId(item.id)
                                         operationController.updateStatus("已创建音频记录，开始逐段生成…")
 
+                                        var failedCount = 0
                                         chunks.forEachIndexed { index, text ->
                                             operationController.updateStatus("正在生成第 ${index + 1}/${chunks.size} 段…")
-                                            val bytes = withContext(Dispatchers.IO) {
-                                                requestTts(serverUrl, password, text)
-                                            }
-                                            // Each successful segment is flushed to filesDir/audio and indexed immediately.
-                                            withContext(Dispatchers.IO) {
-                                                audioRepository.saveSegment(item.id, index + 1, bytes)
-                                            }
+                                            val succeeded = generateSegmentWithRetry(item.id, index + 1, text)
+                                            if (!succeeded) failedCount++
                                             operationController.updateProgress(index + 1, chunks.size)
-                                            operationController.updateStatus("已持久化 ${index + 1}/${chunks.size} 段")
+                                            operationController.updateStatus(
+                                                if (succeeded) {
+                                                    "已持久化 ${index + 1}/${chunks.size} 段"
+                                                } else {
+                                                    "第 ${index + 1} 段生成失败，已保留文本，可稍后单独重试"
+                                                }
+                                            )
                                         }
                                         withContext(Dispatchers.IO) {
                                             audioRepository.completeGeneration(item.id)
                                         }
-                                        operationController.updateStatus("全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库")
+                                        operationController.updateStatus(
+                                            if (failedCount == 0) {
+                                                "全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库"
+                                            } else {
+                                                "生成结束：成功 ${chunks.size - failedCount} 段，失败 $failedCount 段。失败分段可在详情中单独重试"
+                                            }
+                                        )
                                     } catch (cancelled: CancellationException) {
                                         contentId?.let { id ->
                                             withContext(NonCancellable + Dispatchers.IO) {
@@ -519,9 +571,11 @@ private fun OrbitVoiceApp() {
                                             when (segment.status) {
                                                 AudioSegmentStatus.PENDING -> "等待生成"
                                                 AudioSegmentStatus.COMPLETED -> "已保存 · ${formatBytes(segment.fileSizeBytes)}"
-                                                AudioSegmentStatus.FAILED -> "生成失败"
-                                                AudioSegmentStatus.INTERRUPTED -> "生成中断"
-                                                AudioSegmentStatus.MISSING -> "文件缺失，无法播放"
+                                                AudioSegmentStatus.FAILED -> "生成失败" +
+                                                    (segment.failureReason?.let { "：$it" } ?: "") +
+                                                    if (segment.attemptCount > 0) "（已尝试 ${segment.attemptCount} 次）" else ""
+                                                AudioSegmentStatus.INTERRUPTED -> "生成中断，可继续生成"
+                                                AudioSegmentStatus.MISSING -> "文件缺失，可重新生成"
                                                 else -> "不可用"
                                             },
                                             style = MaterialTheme.typography.bodySmall
@@ -545,6 +599,46 @@ private fun OrbitVoiceApp() {
                                                     }
                                                 }
                                             ) { Text("播放") }
+                                            if (segment.status != AudioSegmentStatus.COMPLETED) {
+                                                OutlinedButton(
+                                                    enabled = !busy && segment.segmentText.isNotBlank(),
+                                                    onClick = {
+                                                        if (!authenticated) {
+                                                            status = "请先在开始朗读页验证 Worker 配置，再重试该分段"
+                                                            return@OutlinedButton
+                                                        }
+                                                        operationController.updateContentId(selectedItem.id)
+                                                        operationController.updateProgress(0, 1)
+                                                        operationController.updateStatus("正在重试第 ${segment.segmentIndex} 段…")
+                                                        operationController.startGeneration(scope) {
+                                                            val succeeded = generateSegmentWithRetry(
+                                                                selectedItem.id,
+                                                                segment.segmentIndex,
+                                                                segment.segmentText
+                                                            )
+                                                            withContext(Dispatchers.IO) {
+                                                                audioRepository.completeGeneration(selectedItem.id)
+                                                            }
+                                                            operationController.updateProgress(1, 1)
+                                                            operationController.updateStatus(
+                                                                if (succeeded) {
+                                                                    "第 ${segment.segmentIndex} 段重试成功"
+                                                                } else {
+                                                                    "第 ${segment.segmentIndex} 段重试仍失败，可稍后再试"
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        when {
+                                                            segment.segmentText.isBlank() -> "旧数据无法重试"
+                                                            segment.status == AudioSegmentStatus.PENDING -> "继续生成"
+                                                            else -> "重试本段"
+                                                        }
+                                                    )
+                                                }
+                                            }
                                             OutlinedButton(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
                                                 onClick = {
@@ -726,8 +820,16 @@ private fun requestTts(base: String, password: String, text: String): ByteArray 
         .header("x-app-access-password", password).post(body).build()
     http.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
-            val detail = response.body?.string()?.take(500) ?: "HTTP ${response.code}"
-            throw IllegalStateException(detail)
+            response.body?.string()
+            val message = when (response.code) {
+                401, 403 -> "访问密码错误或已失效"
+                408 -> "语音服务响应超时，请重试"
+                413 -> "本段文本过长，请减小每段字符数"
+                429 -> "语音服务正在限流，请稍后重试"
+                in 500..599 -> "语音服务暂时异常，请稍后重试"
+                else -> "语音生成请求失败（HTTP ${response.code}）"
+            }
+            throw TtsRequestException(response.code, message)
         }
         val contentType = response.header("Content-Type").orEmpty().lowercase()
         if (contentType.contains("json") || contentType.startsWith("text/")) {
@@ -740,6 +842,11 @@ private fun requestTts(base: String, password: String, text: String): ByteArray 
         return bytes
     }
 }
+
+private class TtsRequestException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message)
 
 private fun normalizeBase(value: String): String {
     val clean = value.trim().trimEnd('/')

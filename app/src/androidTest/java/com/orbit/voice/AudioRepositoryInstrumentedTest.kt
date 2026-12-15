@@ -18,8 +18,10 @@ class AudioRepositoryInstrumentedTest {
     @Test
     fun successfulSegmentRemainsWhenLaterGenerationFails() = runBlocking {
         withRepository("audio-repository-partial.db") { db, store, repository ->
-            val item = repository.createItem("三段中文内容", 3)
+            val item = repository.createItem("三段中文内容", listOf("第一段", "第二段", "第三段"))
             val first = repository.saveSegment(item.id, 1, validMp3())
+            repository.recordSegmentAttempt(item.id, 2)
+            repository.markSegmentFailed(item.id, 2, "服务限流")
             repository.markGenerationFailed(item.id)
 
             assertTrue(store.resolveRelativePath(first.relativePath).exists())
@@ -29,9 +31,12 @@ class AudioRepositoryInstrumentedTest {
             val segments = repository.getSegments(item.id)
             assertEquals(3, segments.size)
             assertEquals(
-                listOf(AudioSegmentStatus.COMPLETED, AudioSegmentStatus.FAILED, AudioSegmentStatus.FAILED),
+                listOf(AudioSegmentStatus.COMPLETED, AudioSegmentStatus.FAILED, AudioSegmentStatus.PENDING),
                 segments.map { it.status }
             )
+            assertEquals(listOf("第一段", "第二段", "第三段"), segments.map { it.segmentText })
+            assertEquals("服务限流", segments[1].failureReason)
+            assertEquals(1, segments[1].attemptCount)
         }
     }
 

@@ -23,7 +23,11 @@ class AudioRepository(
     fun observeSegments(audioItemId: String): Flow<List<AudioSegmentEntity>> =
         dao.observeSegments(audioItemId)
 
-    suspend fun createItem(title: String, totalSegments: Int): AudioItemEntity {
+    suspend fun createItem(title: String, totalSegments: Int): AudioItemEntity =
+        createItem(title, List(totalSegments) { "" })
+
+    suspend fun createItem(title: String, segmentTexts: List<String>): AudioItemEntity {
+        val totalSegments = segmentTexts.size
         require(totalSegments > 0) { "文章没有可生成的分段" }
         val now = System.currentTimeMillis()
         val cleanTitle = title.trim().ifBlank { "未命名朗读" }.take(60)
@@ -48,7 +52,8 @@ class AudioRepository(
                         status = AudioSegmentStatus.PENDING,
                         fileSizeBytes = 0L,
                         durationMs = null,
-                        createdAt = now
+                        createdAt = now,
+                        segmentText = segmentTexts[index - 1]
                     )
                 }
             )
@@ -89,7 +94,11 @@ class AudioRepository(
             status = AudioSegmentStatus.COMPLETED,
             fileSizeBytes = stored.sizeBytes,
             durationMs = existing?.durationMs,
-            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            segmentText = existing?.segmentText.orEmpty(),
+            failureReason = null,
+            attemptCount = maxOf(existing?.attemptCount ?: 0, 1),
+            lastAttemptAt = System.currentTimeMillis()
         )
         if (existing == null) dao.insertSegment(segment) else dao.updateSegment(segment)
         refreshItemCounts(audioItemId, AudioItemStatus.GENERATING)
@@ -100,10 +109,34 @@ class AudioRepository(
         refreshItemCounts(audioItemId, null)
     }
 
-    suspend fun markGenerationFailed(audioItemId: String) {
-        dao.updatePendingSegmentStatuses(
-            audioItemId, AudioSegmentStatus.PENDING, AudioSegmentStatus.FAILED
+    suspend fun recordSegmentAttempt(audioItemId: String, segmentIndex: Int) {
+        val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
+        dao.updateSegment(
+            existing.copy(
+                status = AudioSegmentStatus.PENDING,
+                failureReason = null,
+                attemptCount = existing.attemptCount + 1,
+                lastAttemptAt = System.currentTimeMillis()
+            )
         )
+        refreshItemCounts(audioItemId, AudioItemStatus.GENERATING)
+    }
+
+    suspend fun markSegmentFailed(audioItemId: String, segmentIndex: Int, reason: String) {
+        val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
+        dao.updateSegment(
+            existing.copy(
+                status = AudioSegmentStatus.FAILED,
+                failureReason = reason.trim().take(300).ifBlank { "生成失败，请稍后重试" },
+                lastAttemptAt = System.currentTimeMillis()
+            )
+        )
+        refreshItemCounts(audioItemId, null, interrupted = false)
+    }
+
+    suspend fun markGenerationFailed(audioItemId: String) {
+        // Only segments that were actually attempted are marked FAILED.
+        // Untried segments stay PENDING so they can be continued later.
         refreshItemCounts(audioItemId, null, interrupted = false)
     }
 
@@ -160,7 +193,11 @@ class AudioRepository(
                         status = AudioSegmentStatus.COMPLETED,
                         fileSizeBytes = expectedFile.length(),
                         durationMs = current?.durationMs,
-                        createdAt = current?.createdAt ?: expectedFile.lastModified()
+                        createdAt = current?.createdAt ?: expectedFile.lastModified(),
+                        segmentText = current?.segmentText.orEmpty(),
+                        failureReason = null,
+                        attemptCount = current?.attemptCount ?: 0,
+                        lastAttemptAt = current?.lastAttemptAt
                     )
                     if (current == null) {
                         dao.insertSegment(recovered)
