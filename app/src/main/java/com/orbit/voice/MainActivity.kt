@@ -42,16 +42,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,12 +55,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL }
-
-private val http = OkHttpClient.Builder()
-    .connectTimeout(30, TimeUnit.SECONDS)
-    .readTimeout(180, TimeUnit.SECONDS)
-    .callTimeout(210, TimeUnit.SECONDS)
-    .build()
 
 @Composable
 private fun OrbitVoiceApp() {
@@ -172,7 +160,7 @@ private fun OrbitVoiceApp() {
                 password = loaded.password
                 status = "正在验证已保存的配置…"
                 when (val result = withContext(Dispatchers.IO) {
-                    runCatching { authenticate(serverUrl, password) }.getOrElse { AuthResult.NetworkError }
+                    runCatching { WorkerApiClient.authenticate(serverUrl, password) }.getOrElse { AuthResult.NetworkError }
                 }) {
                     AuthResult.Authenticated -> {
                         authenticated = true
@@ -223,7 +211,7 @@ private fun OrbitVoiceApp() {
                     audioRepository.recordSegmentAttempt(itemId, segmentIndex)
                 }
                 val bytes = withContext(Dispatchers.IO) {
-                    requestTts(serverUrl, password, text)
+                    WorkerApiClient.requestTts(serverUrl, password, text)
                 }
                 withContext(Dispatchers.IO) {
                     audioRepository.saveSegment(itemId, segmentIndex, bytes)
@@ -234,7 +222,7 @@ private fun OrbitVoiceApp() {
             } catch (error: Exception) {
                 lastError = error
                 val transient = when (error) {
-                    is TtsRequestException -> GenerationRetryRules.isTransientHttp(error.statusCode)
+                    is WorkerApiClient.TtsRequestException -> GenerationRetryRules.isTransientHttp(error.statusCode)
                     is IOException -> true
                     else -> false
                 }
@@ -318,7 +306,7 @@ private fun OrbitVoiceApp() {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !busy, onClick = {
-                            val normalizedUrl = runCatching { normalizeBase(serverUrl) }.getOrElse {
+                            val normalizedUrl = runCatching { WorkerApiClient.normalizeBase(serverUrl) }.getOrElse {
                                 status = "服务器地址无效：必须使用 HTTPS 地址"
                                 return@Button
                             }
@@ -329,7 +317,7 @@ private fun OrbitVoiceApp() {
                             scope.launch {
                                 status = "正在验证服务端…"
                                 val result = withContext(Dispatchers.IO) {
-                                    runCatching { authenticate(normalizedUrl, password) }
+                                    runCatching { WorkerApiClient.authenticate(normalizedUrl, password) }
                                         .getOrElse { AuthResult.NetworkError }
                                 }
                                 when (result) {
@@ -419,7 +407,7 @@ private fun OrbitVoiceApp() {
                             enabled = authenticated && !busy && article.isNotBlank(),
                             onClick = {
                                 val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1800
-                                val chunks = splitText(article, size)
+                                val chunks = TextSegmenter.splitText(article, size)
                                 if (chunks.isEmpty()) {
                                     status = "没有可朗读的文本"
                                     return@Button
@@ -874,83 +862,9 @@ private fun formatDuration(durationMs: Long): String {
     return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, remainder) else "%02d:%02d".format(minutes, remainder)
 }
 
-private fun authenticate(base: String, password: String): AuthResult {
-    val url = normalizeBase(base) + "/api/auth"
-    val body = JSONObject().put("password", password).toString()
-        .toRequestBody("application/json; charset=utf-8".toMediaType())
-    val request = Request.Builder().url(url).post(body).build()
-    http.newCall(request).execute().use { response ->
-        return classifyAuthStatus(response.code)
-    }
-}
 
-/**
- * Keeps the existing Worker request path, JSON body, and password header.
- * The response type and MPEG frame signature are checked before any .mp3 file is written.
- */
-private fun requestTts(base: String, password: String, text: String): ByteArray {
-    val body = JSONObject().put("text", text).toString()
-        .toRequestBody("application/json; charset=utf-8".toMediaType())
-    val request = Request.Builder().url(normalizeBase(base) + "/api/tts")
-        .header("x-app-access-password", password).post(body).build()
-    http.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-            response.body?.string()
-            val message = when (response.code) {
-                401, 403 -> "访问密码错误或已失效"
-                408 -> "语音服务响应超时，请重试"
-                413 -> "本段文本过长，请减小每段字符数"
-                429 -> "语音服务正在限流，请稍后重试"
-                in 500..599 -> "语音服务暂时异常，请稍后重试"
-                else -> "语音生成请求失败（HTTP ${response.code}）"
-            }
-            throw TtsRequestException(response.code, message)
-        }
-        val contentType = response.header("Content-Type").orEmpty().lowercase()
-        if (contentType.contains("json") || contentType.startsWith("text/")) {
-            throw IllegalStateException("服务端返回了非音频内容（$contentType）")
-        }
-        val bytes = response.body?.bytes() ?: throw IllegalStateException("服务端返回空音频")
-        if (!AudioFileStore.isValidMp3(bytes)) {
-            throw IllegalStateException("服务端响应未通过 MP3 数据校验")
-        }
-        return bytes
-    }
-}
 
-private class TtsRequestException(
-    val statusCode: Int,
-    message: String
-) : IllegalStateException(message)
 
-private fun normalizeBase(value: String): String {
-    val clean = value.trim().trimEnd('/')
-    require(clean.startsWith("https://")) { "服务端地址必须使用 HTTPS" }
-    return clean
-}
-
-// Text segmentation is intentionally unchanged from the validated P0-1 implementation.
-private fun splitText(source: String, maxChars: Int): List<String> {
-    val normalized = source.replace("\r\n", "\n").trim()
-    if (normalized.isEmpty()) return emptyList()
-    val result = mutableListOf<String>()
-    var remaining = normalized
-    while (remaining.isNotEmpty()) {
-        if (remaining.length <= maxChars) {
-            result += remaining.trim()
-            break
-        }
-        val cut = remaining.lastIndexOf('\n', maxChars).takeIf { it > maxChars / 2 }
-            ?: remaining.lastIndexOf('。', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
-            ?: remaining.lastIndexOf('！', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
-            ?: remaining.lastIndexOf('？', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
-            ?: remaining.lastIndexOf('，', maxChars).takeIf { it > maxChars / 2 }?.plus(1)
-            ?: maxChars
-        result += remaining.substring(0, cut).trim()
-        remaining = remaining.substring(cut).trimStart()
-    }
-    return result.filter { it.isNotBlank() }
-}
 
 private fun saveMp3(context: Context, file: File, name: String): Uri? {
     val resolver = context.contentResolver
