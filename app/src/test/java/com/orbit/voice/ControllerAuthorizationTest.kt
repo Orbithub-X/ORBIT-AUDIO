@@ -141,6 +141,8 @@ class ControllerAuthorizationTest {
             assertFalse("$role must not set a media item", queueCommands.contains(Player.COMMAND_SET_MEDIA_ITEM))
             assertFalse("$role must not change media items", queueCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
             assertTrue("$role keeps basic play/pause", ControllerAuthorizationPolicy.externalPlaybackCommands().contains(Player.COMMAND_PLAY_PAUSE))
+            assertTrue("$role keeps notification/headset next", ControllerAuthorizationPolicy.externalPlaybackCommands().contains(Player.COMMAND_SEEK_TO_NEXT))
+            assertTrue("$role keeps notification/headset previous", ControllerAuthorizationPolicy.externalPlaybackCommands().contains(Player.COMMAND_SEEK_TO_PREVIOUS))
         }
     }
 
@@ -156,6 +158,8 @@ class ControllerAuthorizationTest {
             Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SET_SPEED_AND_PITCH
         ).forEach { command ->
             assertTrue("INTERNAL static ceiling must include command $command", requiredCommands.contains(command))
