@@ -2,7 +2,14 @@
 
 独立 Android 中文 AI 朗读工具：粘贴文章、自动分段、调用 Fish Audio 生成 MP3、逐段播放并保存到手机。
 
-> 当前版本 0.4.0。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+> 当前版本 0.4.1。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+
+## 0.4.1 更新要点
+
+- Worker 返回稳定错误码，客户端按错误码提示、重试和停止整批。
+- 生成重试退避加长，限流按建议时间等待，自动拆小只在合适错误时触发。
+- 整批连续失败自动暂停，已成功分段保留可播放，继续生成只补剩余。
+- Worker 测试进入持续集成，部署后验证清单写入文档。
 
 ## 0.4.0 更新要点
 
@@ -74,7 +81,7 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 
 - `POST /api/auth`：JSON `{"password":"..."}`，验证工具访问密码。
 - `POST /api/tts`：请求头 `x-app-access-password`，JSON `{"text":"..." }`，返回 `audio/mpeg`。
-- 单段文本上限 4000 字符；客户端默认按约 1800 字符分段。
+- 单段文本上限 4000 字符；客户端默认按约 1200 字符分段。
 
 模型：`fish-audio/s3-pro:free`。上游接口：`POST https://openrouter.ai/api/v1/audio/speech`，请求格式为 `{"model":"fish-audio/s3-pro:free","input":"...","response_format":"mp3"}`。
 
