@@ -47,11 +47,51 @@ function json(data, status = 200, extraHeaders = {}) {
   });
 }
 
+export const ERROR_CODES = {
+  AUTH_FAILED: "AUTH_FAILED",
+  INVALID_REQUEST: "INVALID_REQUEST",
+  TEXT_TOO_LONG: "TEXT_TOO_LONG",
+  RATE_LIMITED: "RATE_LIMITED",
+  UPSTREAM_TIMEOUT: "UPSTREAM_TIMEOUT",
+  UPSTREAM_UNAVAILABLE: "UPSTREAM_UNAVAILABLE",
+  MODEL_UNAVAILABLE: "MODEL_UNAVAILABLE",
+  CONTENT_REJECTED: "CONTENT_REJECTED",
+  SERVICE_NOT_CONFIGURED: "SERVICE_NOT_CONFIGURED",
+  NOT_FOUND: "NOT_FOUND",
+};
+
+export function classifyUpstreamStatus(status) {
+  if (status === 429) return { code: ERROR_CODES.RATE_LIMITED, status: 429 };
+  if (status === 408 || status === 504) return { code: ERROR_CODES.UPSTREAM_TIMEOUT, status: 504 };
+  if (status === 404) return { code: ERROR_CODES.MODEL_UNAVAILABLE, status: 502 };
+  if (status === 422) return { code: ERROR_CODES.CONTENT_REJECTED, status: 422 };
+  if (status === 400) return { code: ERROR_CODES.INVALID_REQUEST, status: 400 };
+  if (status === 401 || status === 403) return { code: ERROR_CODES.MODEL_UNAVAILABLE, status: 502 };
+  return { code: ERROR_CODES.UPSTREAM_UNAVAILABLE, status: 502 };
+}
+
+export function parseRetryAfterSeconds(value) {
+  const seconds = Number.parseInt(value, 10);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 60;
+  return Math.min(seconds, 3600);
+}
+
+function errorJson(code, message, status, retryAfterSeconds) {
+  const body = { error: message, code };
+  const headers = {};
+  if (retryAfterSeconds) {
+    body.retryAfterSeconds = retryAfterSeconds;
+    headers["Retry-After"] = String(retryAfterSeconds);
+  }
+  return json(body, status, headers);
+}
+
 function tooManyRequests(retryAfterSeconds) {
-  return json(
-    { error: "Too many requests, please retry later" },
+  return errorJson(
+    ERROR_CODES.RATE_LIMITED,
+    "Too many requests, please retry later",
     429,
-    { "Retry-After": String(retryAfterSeconds) }
+    retryAfterSeconds
   );
 }
 
@@ -78,32 +118,32 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/auth" && request.method === "POST") {
-      if (!env.APP_ACCESS_PASSWORD) return json({ error: "Server password is not configured" }, 503);
+      if (!env.APP_ACCESS_PASSWORD) return errorJson(ERROR_CODES.SERVICE_NOT_CONFIGURED, "Server password is not configured", 503);
       let body;
-      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      try { body = await request.json(); } catch { return errorJson(ERROR_CODES.INVALID_REQUEST, "Invalid JSON", 400); }
       if (constantTimeEqual(body.password, env.APP_ACCESS_PASSWORD)) {
         return json({ authenticated: true });
       }
       const check = checkRateLimit(clientKey(request, "auth-failure"), RATE_LIMITS.authFailure);
       if (!check.allowed) return tooManyRequests(check.retryAfterSeconds);
-      return json({ error: "Unauthorized" }, 401);
+      return errorJson(ERROR_CODES.AUTH_FAILED, "Unauthorized", 401);
     }
 
     if (url.pathname === "/api/tts" && request.method === "POST") {
       if (!authorized(request, env)) {
         const check = checkRateLimit(clientKey(request, "auth-failure"), RATE_LIMITS.authFailure);
         if (!check.allowed) return tooManyRequests(check.retryAfterSeconds);
-        return json({ error: "Unauthorized" }, 401);
+        return errorJson(ERROR_CODES.AUTH_FAILED, "Unauthorized", 401);
       }
       const check = checkRateLimit(clientKey(request, "tts"), RATE_LIMITS.tts);
       if (!check.allowed) return tooManyRequests(check.retryAfterSeconds);
-      if (!env.OPENROUTER_API_KEY) return json({ error: "TTS service is not configured" }, 503);
+      if (!env.OPENROUTER_API_KEY) return errorJson(ERROR_CODES.SERVICE_NOT_CONFIGURED, "TTS service is not configured", 503);
 
       let body;
-      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
-      if (typeof body.text !== "string" || !body.text.trim()) return json({ error: "Text is required" }, 400);
+      try { body = await request.json(); } catch { return errorJson(ERROR_CODES.INVALID_REQUEST, "Invalid JSON", 400); }
+      if (typeof body.text !== "string" || !body.text.trim()) return errorJson(ERROR_CODES.INVALID_REQUEST, "Text is required", 400);
       if (body.text.length > MAX_TEXT_CHARS) {
-        return json({ error: `Text exceeds ${MAX_TEXT_CHARS} characters` }, 413);
+        return errorJson(ERROR_CODES.TEXT_TOO_LONG, `Text exceeds ${MAX_TEXT_CHARS} characters`, 413);
       }
 
       try {
@@ -120,8 +160,11 @@ export default {
         if (!upstream.ok) {
           // Do not forward upstream response details to clients.
           console.log(`TTS upstream failed with status ${upstream.status}`);
-          const status = upstream.status === 429 ? 429 : 502;
-          return json({ error: "TTS provider request failed" }, status);
+          const classified = classifyUpstreamStatus(upstream.status);
+          const retryAfter = classified.code === ERROR_CODES.RATE_LIMITED
+            ? parseRetryAfterSeconds(upstream.headers.get("retry-after"))
+            : undefined;
+          return errorJson(classified.code, "TTS provider request failed", classified.status, retryAfter);
         }
         return new Response(upstream.body, {
           status: 200,
@@ -134,10 +177,10 @@ export default {
         });
       } catch {
         console.log("TTS upstream connection failed");
-        return json({ error: "TTS provider connection failed" }, 502);
+        return errorJson(ERROR_CODES.UPSTREAM_UNAVAILABLE, "TTS provider connection failed", 502);
       }
     }
 
-    return json({ error: "Not found" }, 404);
+    return errorJson(ERROR_CODES.NOT_FOUND, "Not found", 404);
   },
 };
