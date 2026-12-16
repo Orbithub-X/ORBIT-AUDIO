@@ -40,16 +40,12 @@ internal object WorkerApiClient {
             .header("x-app-access-password", password).post(body).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                response.body?.string()
-                val message = when (response.code) {
-                    401, 403 -> "访问密码错误或已失效"
-                    408 -> "语音服务响应超时，请重试"
-                    413 -> "本段文本过长，请减小每段字符数"
-                    429 -> "语音服务正在限流，请稍后重试"
-                    in 500..599 -> "语音服务暂时异常，请稍后重试"
-                    else -> "语音生成请求失败（HTTP ${response.code}）"
-                }
-                throw TtsRequestException(response.code, message)
+                val bodyText = response.body?.string().orEmpty()
+                val parsed = parseErrorBody(bodyText)
+                val retryAfter = parsed.retryAfterSeconds
+                    ?: response.header("Retry-After")?.toIntOrNull()
+                val message = errorMessage(response.code, parsed.code, retryAfter)
+                throw TtsRequestException(response.code, message, parsed.code, retryAfter)
             }
             val contentType = response.header("Content-Type").orEmpty().lowercase()
             if (contentType.contains("json") || contentType.startsWith("text/")) {
@@ -65,8 +61,48 @@ internal object WorkerApiClient {
 
     class TtsRequestException(
         val statusCode: Int,
-        message: String
+        message: String,
+        val errorCode: String? = null,
+        val retryAfterSeconds: Int? = null
     ) : IllegalStateException(message)
+
+    internal data class ParsedError(val code: String?, val retryAfterSeconds: Int?)
+
+    internal fun parseErrorBody(bodyText: String): ParsedError {
+        if (bodyText.isBlank()) return ParsedError(null, null)
+        return runCatching {
+            val json = JSONObject(bodyText)
+            ParsedError(
+                code = json.optString("code").takeIf { it.isNotBlank() },
+                retryAfterSeconds = json.optInt("retryAfterSeconds", 0).takeIf { it > 0 }
+            )
+        }.getOrDefault(ParsedError(null, null))
+    }
+
+    internal fun errorMessage(statusCode: Int, errorCode: String?, retryAfterSeconds: Int?): String =
+        when (errorCode) {
+            "AUTH_FAILED" -> "访问密码错误或已失效"
+            "INVALID_REQUEST" -> "请求内容无效，请检查文章后重试"
+            "TEXT_TOO_LONG" -> "本段文本过长，请减小每段字符数"
+            "RATE_LIMITED" -> if (retryAfterSeconds != null) {
+                "语音服务正在限流，建议等待 $retryAfterSeconds 秒后重试"
+            } else {
+                "语音服务正在限流，请稍后重试"
+            }
+            "UPSTREAM_TIMEOUT" -> "语音服务响应超时，请重试"
+            "UPSTREAM_UNAVAILABLE" -> "语音服务暂时异常，请稍后重试"
+            "MODEL_UNAVAILABLE" -> "语音模型暂时不可用，请稍后重试"
+            "CONTENT_REJECTED" -> "这段内容被语音服务拒绝，请修改后重试"
+            "SERVICE_NOT_CONFIGURED" -> "语音服务尚未配置完成"
+            else -> when (statusCode) {
+                401, 403 -> "访问密码错误或已失效"
+                408 -> "语音服务响应超时，请重试"
+                413 -> "本段文本过长，请减小每段字符数"
+                429 -> "语音服务正在限流，请稍后重试"
+                in 500..599 -> "语音服务暂时异常，请稍后重试"
+                else -> "语音生成请求失败（HTTP $statusCode）"
+            }
+        }
 
     fun normalizeBase(value: String): String {
         val clean = value.trim().trimEnd('/')
