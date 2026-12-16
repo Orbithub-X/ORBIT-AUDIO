@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class WorkerApiClientTest {
+class WorkerErrorCodeTest {
     @Test
     fun errorCodesMapToDistinctMessages() {
         assertTrue(WorkerApiClient.errorMessage(401, "AUTH_FAILED", null).contains("密码"))
