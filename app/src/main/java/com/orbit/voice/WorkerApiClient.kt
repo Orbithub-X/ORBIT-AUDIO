@@ -70,13 +70,10 @@ internal object WorkerApiClient {
 
     internal fun parseErrorBody(bodyText: String): ParsedError {
         if (bodyText.isBlank()) return ParsedError(null, null)
-        return runCatching {
-            val json = JSONObject(bodyText)
-            ParsedError(
-                code = json.optString("code").takeIf { it.isNotBlank() },
-                retryAfterSeconds = json.optInt("retryAfterSeconds", 0).takeIf { it > 0 }
-            )
-        }.getOrDefault(ParsedError(null, null))
+        val code = Regex(""""code"\s*:\s*"([A-Z_]+)"""").find(bodyText)?.groupValues?.get(1)
+        val retry = Regex(""""retryAfterSeconds"\s*:\s*(\d+)""").find(bodyText)
+            ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        return ParsedError(code, retry)
     }
 
     internal fun errorMessage(statusCode: Int, errorCode: String?, retryAfterSeconds: Int?): String =
