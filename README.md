@@ -81,7 +81,7 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 
 - `POST /api/auth`：JSON `{"password":"..."}`，验证工具访问密码。
 - `POST /api/tts`：请求头 `x-app-access-password`，JSON `{"text":"..." }`，返回 `audio/mpeg`。
-- 单段文本上限 4000 字符；客户端默认按约 1800 字符分段。
+- 单段文本上限 4000 字符；客户端默认按约 1200 字符分段。
 
 模型：`fish-audio/s3-pro:free`。上游接口：`POST https://openrouter.ai/api/v1/audio/speech`，请求格式为 `{"model":"fish-audio/s3-pro:free","input":"...","response_format":"mp3"}`。
 
