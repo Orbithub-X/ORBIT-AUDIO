@@ -719,23 +719,37 @@ private fun OrbitVoiceApp() {
                                         operationController.updateStatus("继续生成未完成分段…")
                                         operationController.startGeneration(scope) {
                                             var failedCount = 0
+                                            var consecutiveFailures = 0
+                                            var batchStopped = false
                                             try {
-                                                unfinished.forEachIndexed { index, segment ->
+                                                for ((index, segment) in unfinished.withIndex()) {
                                                     operationController.updateStatus(
                                                         "正在生成第 ${segment.segmentIndex} 段（${index + 1}/${unfinished.size}）…"
                                                     )
-                                                    if (!generateSegmentWithRetry(
-                                                            selectedItem.id,
-                                                            segment.segmentIndex,
-                                                            segment.segmentText
-                                                        )
-                                                    ) failedCount++
+                                                    val succeeded = generateSegmentWithRetry(
+                                                        selectedItem.id,
+                                                        segment.segmentIndex,
+                                                        segment.segmentText
+                                                    )
+                                                    if (!succeeded) {
+                                                        failedCount++
+                                                        consecutiveFailures++
+                                                    } else {
+                                                        consecutiveFailures = 0
+                                                    }
                                                     operationController.updateProgress(index + 1, unfinished.size)
+                                                    if (!succeeded && BatchFailureRules.shouldStopBatch(lastSegmentErrorCode, consecutiveFailures)) {
+                                                        batchStopped = true
+                                                        operationController.updateStatus(
+                                                            "语音服务暂时不可用，已自动暂停。已成功分段可正常播放，剩余 ${unfinished.size - index - 1} 段稍后再继续生成"
+                                                        )
+                                                        break
+                                                    }
                                                 }
                                                 withContext(Dispatchers.IO) {
                                                     audioRepository.completeGeneration(selectedItem.id)
                                                 }
-                                                operationController.updateStatus(
+                                                if (!batchStopped) operationController.updateStatus(
                                                     if (failedCount == 0) "未完成分段已全部生成"
                                                     else "继续生成结束，仍有 $failedCount 段失败，可单独重试"
                                                 )
