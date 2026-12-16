@@ -4,16 +4,6 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle/**"
-      - "gradlew"
-      - "gradlew.bat"
-      - "gradle.properties"
-      - ".github/workflows/test-release-signing.yml"
-      - ".github/workflows/release-apk.yml"
   workflow_dispatch:
 
 permissions:
