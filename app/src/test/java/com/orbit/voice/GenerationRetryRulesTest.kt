@@ -27,8 +27,8 @@ class GenerationRetryRulesTest {
 
     @Test
     fun retryDelayBacksOffByAttempt() {
-        assertEquals(2_000L, GenerationRetryRules.delayMs(1))
-        assertEquals(4_000L, GenerationRetryRules.delayMs(2))
-        assertEquals(6_000L, GenerationRetryRules.delayMs(3))
+        assertEquals(3_000L, GenerationRetryRules.delayMs(1))
+        assertEquals(8_000L, GenerationRetryRules.delayMs(2))
+        assertEquals(20_000L, GenerationRetryRules.delayMs(3))
     }
 }
