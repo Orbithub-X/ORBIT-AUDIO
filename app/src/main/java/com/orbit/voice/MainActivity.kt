@@ -320,6 +320,8 @@ private fun OrbitVoiceApp() {
         throw lastError ?: IOException("生成失败，请稍后重试")
     }
 
+    var lastSegmentErrorCode: String? = null
+
     suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
         return try {
             withContext(Dispatchers.IO) {
@@ -329,10 +331,12 @@ private fun OrbitVoiceApp() {
             withContext(Dispatchers.IO) {
                 audioRepository.saveSegment(itemId, segmentIndex, bytes)
             }
+            lastSegmentErrorCode = null
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            lastSegmentErrorCode = (error as? WorkerApiClient.TtsRequestException)?.errorCode
             withContext(Dispatchers.IO) {
                 audioRepository.markSegmentFailed(
                     itemId,
@@ -525,10 +529,17 @@ private fun OrbitVoiceApp() {
                                         operationController.updateStatus("已创建音频记录，开始逐段生成…")
 
                                         var failedCount = 0
-                                        chunks.forEachIndexed { index, text ->
+                                        var consecutiveFailures = 0
+                                        var batchStopped = false
+                                        for ((index, text) in chunks.withIndex()) {
                                             operationController.updateStatus("正在生成第 ${index + 1}/${chunks.size} 段…")
                                             val succeeded = generateSegmentWithRetry(item.id, index + 1, text)
-                                            if (!succeeded) failedCount++
+                                            if (!succeeded) {
+                                                failedCount++
+                                                consecutiveFailures++
+                                            } else {
+                                                consecutiveFailures = 0
+                                            }
                                             operationController.updateProgress(index + 1, chunks.size)
                                             operationController.updateStatus(
                                                 if (succeeded) {
@@ -537,11 +548,19 @@ private fun OrbitVoiceApp() {
                                                     "第 ${index + 1} 段生成失败，已保留文本，可稍后单独重试"
                                                 }
                                             )
+                                            if (!succeeded && BatchFailureRules.shouldStopBatch(lastSegmentErrorCode, consecutiveFailures)) {
+                                                batchStopped = true
+                                                val done = index + 1 - failedCount
+                                                operationController.updateStatus(
+                                                    "语音服务暂时不可用，已自动暂停。已完成 $done 段，剩余 ${chunks.size - index - 1} 段未生成。已成功分段可正常播放，稍后在详情中点继续生成未完成即可"
+                                                )
+                                                break
+                                            }
                                         }
                                         withContext(Dispatchers.IO) {
                                             audioRepository.completeGeneration(item.id)
                                         }
-                                        operationController.updateStatus(
+                                        if (!batchStopped) operationController.updateStatus(
                                             if (failedCount == 0) {
                                                 "全部生成完成，共 ${chunks.size} 段；音频已保存到本地音频库"
                                             } else {
