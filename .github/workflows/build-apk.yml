@@ -61,6 +61,9 @@ jobs:
           test -f app/src/main/java/com/orbit/voice/AudioFileStore.kt
           test -f app/src/main/java/com/orbit/voice/AudioRepository.kt
 
+      - name: Run Worker tests
+        run: node --test "backend/test/*.test.mjs"
+
       - name: Run JVM unit tests
         run: gradle --no-daemon testDebugUnitTest
 

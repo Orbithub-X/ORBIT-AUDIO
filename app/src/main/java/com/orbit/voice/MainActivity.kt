@@ -268,7 +268,9 @@ private fun OrbitVoiceApp() {
             } catch (error: Exception) {
                 lastError = error
                 val transient = when (error) {
-                    is WorkerApiClient.TtsRequestException -> GenerationRetryRules.isTransientHttp(error.statusCode)
+                    is WorkerApiClient.TtsRequestException ->
+                        if (error.errorCode != null) BatchFailureRules.shouldRetry(error.errorCode)
+                        else GenerationRetryRules.isTransientHttp(error.statusCode)
                     is IOException -> true
                     else -> false
                 }

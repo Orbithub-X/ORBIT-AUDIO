@@ -7,10 +7,18 @@ class BatchFailureRulesTest {
         assertFalse(BatchFailureRules.shouldStopBatch("UPSTREAM_UNAVAILABLE", 2))
         assertTrue(BatchFailureRules.shouldStopBatch("UPSTREAM_UNAVAILABLE", 3))
     }
-    @Test fun modelUnavailableStopsImmediately() {
-        assertTrue(BatchFailureRules.shouldStopBatch("MODEL_UNAVAILABLE", 1))
+    @Test fun fatalCodesStopImmediately() {
+        listOf("MODEL_UNAVAILABLE","AUTH_FAILED","SERVICE_NOT_CONFIGURED","NOT_FOUND").forEach {
+            assertTrue(BatchFailureRules.shouldStopBatch(it, 1))
+            assertFalse(BatchFailureRules.shouldRetry(it))
+        }
     }
-    @Test fun contentRejectedDoesNotStopBatch() {
+    @Test fun contentRejectedContinues() {
         assertFalse(BatchFailureRules.shouldStopBatch("CONTENT_REJECTED", 5))
+        assertFalse(BatchFailureRules.shouldRetry("CONTENT_REJECTED"))
+    }
+    @Test fun transientRetries() {
+        assertTrue(BatchFailureRules.shouldRetry("RATE_LIMITED"))
+        assertTrue(BatchFailureRules.shouldRetry(null))
     }
 }
