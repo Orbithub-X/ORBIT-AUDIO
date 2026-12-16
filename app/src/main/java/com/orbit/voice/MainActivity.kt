@@ -272,11 +272,23 @@ private fun OrbitVoiceApp() {
                     is IOException -> true
                     else -> false
                 }
-                if (transient && attempt < GenerationRetryRules.MAX_ATTEMPTS) {
-                    operationController.updateStatus(
-                        "第 $segmentIndex 段暂时失败，正在自动重试（${attempt + 1}/${GenerationRetryRules.MAX_ATTEMPTS}）…"
+                val rateLimited = error is WorkerApiClient.TtsRequestException &&
+                    (error.statusCode == 429 || error.errorCode == "RATE_LIMITED")
+                val rateWait = if (rateLimited) {
+                    GenerationRetryRules.rateLimitWaitSeconds(
+                        (error as WorkerApiClient.TtsRequestException).retryAfterSeconds
                     )
-                    delay(GenerationRetryRules.delayMs(attempt))
+                } else null
+                if (rateLimited && rateWait == null) {
+                    break
+                }
+                if (transient && attempt < GenerationRetryRules.MAX_ATTEMPTS) {
+                    val waitMs = if (rateWait != null) rateWait * 1000L
+                        else GenerationRetryRules.delayMs(attempt, (0..1000).random().toLong())
+                    operationController.updateStatus(
+                        "第 $segmentIndex 段暂时失败，约 ${waitMs / 1000} 秒后自动重试（${attempt + 1}/${GenerationRetryRules.MAX_ATTEMPTS}），可暂停或取消"
+                    )
+                    delay(waitMs)
                 } else {
                     break
                 }
@@ -285,7 +297,11 @@ private fun OrbitVoiceApp() {
         // Long segments fail more often on the upstream free model. Instead of
         // giving up, split the text into smaller pieces, generate each piece,
         // and concatenate the MP3 frames into one segment file.
-        if (GenerationRetryRules.shouldSplitOnFailure(text.length, depth)) {
+        val splitAllowed = GenerationRetryRules.shouldSplitForError(
+            (lastError as? WorkerApiClient.TtsRequestException)?.errorCode,
+            lastError is IOException && lastError !is WorkerApiClient.TtsRequestException
+        )
+        if (splitAllowed && GenerationRetryRules.shouldSplitOnFailure(text.length, depth)) {
             val pieces = TextSegmenter.splitText(
                 text,
                 GenerationRetryRules.splitTargetLength(text.length)
