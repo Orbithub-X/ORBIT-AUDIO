@@ -11,10 +11,6 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - "app/**"
-      - "*.gradle.kts"
-      - "gradle.properties"
   push:
     branches:
       - main
