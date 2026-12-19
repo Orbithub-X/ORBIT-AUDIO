@@ -8,6 +8,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -23,40 +24,47 @@ object OrbitSpacing {
     val minTouchTarget = 48.dp
 }
 
+object OrbitGradients {
+    val brand = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF6A7FC4)))
+    val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF93A5D9)))
+    val selected = Brush.horizontalGradient(listOf(Color(0xFFEDF3F9), Color(0xFFE3ECF5), Color(0xFFE8EBF6)))
+    val player = Brush.verticalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F)))
+}
+
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF2F6F9F),
+    primary = Color(0xFF3E7CB1),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCEBF5),
-    onPrimaryContainer = Color(0xFF17384F),
-    secondary = Color(0xFF5B6B73),
+    primaryContainer = Color(0xFFE3ECF5),
+    onPrimaryContainer = Color(0xFF1D3560),
+    secondary = Color(0xFF5C6675),
     onSecondary = Color.White,
-    background = Color(0xFFFAF7F1),
-    onBackground = Color(0xFF22211F),
-    surface = Color(0xFFFFFCF7),
-    onSurface = Color(0xFF22211F),
+    background = Color(0xFFFAF8F3),
+    onBackground = Color(0xFF1B2432),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1B2432),
     surfaceVariant = Color(0xFFF0EBE2),
-    onSurfaceVariant = Color(0xFF5F5B54),
+    onSurfaceVariant = Color(0xFF5C6675),
     outline = Color(0xFFCFC8BB),
-    outlineVariant = Color(0xFFE3DDD2),
+    outlineVariant = Color(0xFFE7E2D8),
     error = Color(0xFFB3261E),
     onError = Color.White
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8FC3E8),
+    primary = Color(0xFF7FB3DC),
     onPrimary = Color(0xFF102A3C),
-    primaryContainer = Color(0xFF24465E),
+    primaryContainer = Color(0xFF1D3560),
     onPrimaryContainer = Color(0xFFDCEBF5),
-    secondary = Color(0xFFB8C2C8),
+    secondary = Color(0xFF9AA6B5),
     onSecondary = Color(0xFF263238),
-    background = Color(0xFF171717),
-    onBackground = Color(0xFFF2EFE9),
-    surface = Color(0xFF1E1E1E),
-    onSurface = Color(0xFFF2EFE9),
+    background = Color(0xFF10151F),
+    onBackground = Color(0xFFE8ECF2),
+    surface = Color(0xFF171E2B),
+    onSurface = Color(0xFFE8ECF2),
     surfaceVariant = Color(0xFF2A2A2A),
-    onSurfaceVariant = Color(0xFFC9C4BA),
+    onSurfaceVariant = Color(0xFF9AA6B5),
     outline = Color(0xFF5A5A5A),
-    outlineVariant = Color(0xFF383838),
+    outlineVariant = Color(0xFF263042),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410)
 )
@@ -65,13 +73,13 @@ private val OrbitTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 24.sp,
+        fontSize = 28.sp,
         lineHeight = 32.sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 20.sp,
+        fontSize = 22.sp,
         lineHeight = 28.sp
     ),
     titleMedium = TextStyle(
