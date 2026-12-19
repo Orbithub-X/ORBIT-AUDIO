@@ -933,7 +933,6 @@ private fun OrbitVoiceApp() {
         )
     }
 
-}
 
 @Composable
 private fun PlaybackControls(
@@ -1002,6 +1001,7 @@ private fun PlaybackControls(
                 }
             }
         }
+    }
     }
     }
 }
