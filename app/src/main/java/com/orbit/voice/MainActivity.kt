@@ -350,9 +350,10 @@ private fun OrbitVoiceApp() {
         }
     }
 
-    MaterialTheme {
+    OrbitAudioTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Orbit Audio", style = MaterialTheme.typography.headlineMedium)
@@ -1001,6 +1002,7 @@ private fun PlaybackControls(
                 }
             }
         }
+    }
     }
 }
 
