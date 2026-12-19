@@ -114,7 +114,7 @@ private val OrbitShapes = Shapes(
 )
 
 @Composable
-fun OrbitAudioTheme(
+fun OrbitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
