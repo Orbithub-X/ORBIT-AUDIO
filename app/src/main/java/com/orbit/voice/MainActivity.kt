@@ -350,7 +350,7 @@ private fun OrbitVoiceApp() {
         }
     }
 
-    OrbitAudioTheme {
+    OrbitTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
