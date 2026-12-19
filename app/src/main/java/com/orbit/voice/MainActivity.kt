@@ -933,7 +933,6 @@ private fun OrbitVoiceApp() {
         )
     }
     }
-    }
 }
 
 @Composable
