@@ -122,6 +122,12 @@ class AudioRepository(
         refreshItemCounts(audioItemId, AudioItemStatus.GENERATING)
     }
 
+    suspend fun updateSegmentText(audioItemId: String, segmentIndex: Int, text: String) {
+        val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
+        if (existing.status == AudioSegmentStatus.COMPLETED) return
+        dao.updateSegment(existing.copy(segmentText = text.trim()))
+    }
+
     suspend fun markSegmentFailed(audioItemId: String, segmentIndex: Int, reason: String) {
         val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
         dao.updateSegment(
