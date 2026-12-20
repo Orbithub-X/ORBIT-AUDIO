@@ -24,6 +24,16 @@ object OrbitSpacing {
     val minTouchTarget = 48.dp
 }
 
+object OrbitColors {
+    val navy900 = Color(0xFF16294D)
+    val navy800 = Color(0xFF1D3560)
+    val blue600 = Color(0xFF2C5A8F)
+    val blue500 = Color(0xFF3E7CB1)
+    val violetEnd = Color(0xFF6A7FC4)
+    val paper = Color(0xFFFAF8F3)
+    val selectedContainer = Color(0xFFE3ECF5)
+}
+
 object OrbitGradients {
     val brand = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF6A7FC4)))
     val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF93A5D9)))
@@ -32,13 +42,19 @@ object OrbitGradients {
 }
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF3E7CB1),
+    primary = OrbitColors.navy800,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE3ECF5),
-    onPrimaryContainer = Color(0xFF1D3560),
-    secondary = Color(0xFF5C6675),
+    primaryContainer = OrbitColors.selectedContainer,
+    onPrimaryContainer = OrbitColors.navy900,
+    secondary = OrbitColors.blue600,
     onSecondary = Color.White,
-    background = Color(0xFFFAF8F3),
+    secondaryContainer = OrbitColors.selectedContainer,
+    onSecondaryContainer = OrbitColors.navy900,
+    tertiary = OrbitColors.blue500,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE8EBF6),
+    onTertiaryContainer = OrbitColors.navy900,
+    background = OrbitColors.paper,
     onBackground = Color(0xFF1B2432),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF1B2432),
@@ -53,17 +69,23 @@ private val LightColors = lightColorScheme(
 private val DarkColors = darkColorScheme(
     primary = Color(0xFF7FB3DC),
     onPrimary = Color(0xFF102A3C),
-    primaryContainer = Color(0xFF1D3560),
+    primaryContainer = Color(0xFF243A5E),
     onPrimaryContainer = Color(0xFFDCEBF5),
     secondary = Color(0xFF9AA6B5),
-    onSecondary = Color(0xFF263238),
+    onSecondary = Color(0xFF16294D),
+    secondaryContainer = Color(0xFF243A5E),
+    onSecondaryContainer = Color(0xFFDCEBF5),
+    tertiary = Color(0xFF93A5D9),
+    onTertiary = Color(0xFF16294D),
+    tertiaryContainer = Color(0xFF2C3E66),
+    onTertiaryContainer = Color(0xFFE8EBF6),
     background = Color(0xFF10151F),
     onBackground = Color(0xFFE8ECF2),
     surface = Color(0xFF171E2B),
     onSurface = Color(0xFFE8ECF2),
-    surfaceVariant = Color(0xFF2A2A2A),
+    surfaceVariant = Color(0xFF1E2A3D),
     onSurfaceVariant = Color(0xFF9AA6B5),
-    outline = Color(0xFF5A5A5A),
+    outline = Color(0xFF3A4A63),
     outlineVariant = Color(0xFF263042),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410)

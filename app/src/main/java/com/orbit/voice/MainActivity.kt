@@ -22,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +44,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -388,16 +391,16 @@ private fun OrbitVoiceApp() {
                             }
                         )
                     }
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
                             onClick = { screen = OrbitScreen.GENERATE },
-                            icon = { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") },
+                            icon = { Box((if (screen == OrbitScreen.GENERATE) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") } },
                             label = { Text("朗读") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -405,12 +408,12 @@ private fun OrbitVoiceApp() {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL,
                             onClick = { screen = OrbitScreen.LIBRARY },
-                            icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") },
+                            icon = { Box((if (screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") } },
                             label = { Text("音频库") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -418,12 +421,12 @@ private fun OrbitVoiceApp() {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.SETTINGS,
                             onClick = { screen = OrbitScreen.SETTINGS },
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = "设置") },
+                            icon = { Box((if (screen == OrbitScreen.SETTINGS) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.Settings, contentDescription = "设置") } },
                             label = { Text("设置") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -470,14 +473,14 @@ private fun OrbitVoiceApp() {
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        GradientPrimaryButton(
                             enabled = authenticated && !busy && article.isNotBlank(),
                             onClick = {
                                 val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1200
                                 val chunks = TextSegmenter.splitText(article, size)
                                 if (chunks.isEmpty()) {
                                     status = "没有可朗读的文本"
-                                    return@Button
+                                    return@GradientPrimaryButton
                                 }
                                 val title = article.lineSequence().map { it.trim() }
                                     .firstOrNull { it.isNotEmpty() }?.take(60) ?: "未命名朗读"
@@ -550,7 +553,7 @@ private fun OrbitVoiceApp() {
                                     }
                                 }
                             }
-                        ) { Text("开始生成") }
+                        , text = "开始生成")
                         OutlinedButton(
                             enabled = busy,
                             onClick = {
@@ -573,10 +576,9 @@ private fun OrbitVoiceApp() {
                     }
                     Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
                     if (busy) {
-                        LinearProgressIndicator(
-                            progress = { if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            Box(Modifier.fillMaxWidth(if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f).fillMaxHeight().clip(MaterialTheme.shapes.extraLarge).background(OrbitGradients.brand))
+                        }
                     }
                     Text(
                         "每段完成后会立即保存到应用内部存储。退出应用或系统清理缓存不会删除已保存音频。",
@@ -587,7 +589,7 @@ private fun OrbitVoiceApp() {
                 OrbitScreen.LIBRARY -> {
                     if (audioItems.isEmpty()) {
                         Text("这里还没有音频。在朗读页粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。")
-                        Button(onClick = { screen = OrbitScreen.GENERATE }) { Text("创建第一篇朗读") }
+                        GradientPrimaryButton(onClick = { screen = OrbitScreen.GENERATE }, text = "创建第一篇朗读")
                     } else {
                         audioItems.forEach { item ->
                             Card(Modifier.fillMaxWidth()) {
@@ -1044,11 +1046,19 @@ private fun SettingsGroupTitle(title: String) {
     )
 }
 
+
+@Composable
+private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String) {
+    Box(Modifier.clip(MaterialTheme.shapes.extraLarge).background(if (enabled) OrbitGradients.brand else OrbitGradients.selected)) {
+        Button(enabled = enabled, onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
+    }
+}
+
 @Composable
 private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, tonalElevation = 2.dp) {
+    Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen() }
+            Modifier.fillMaxWidth().background(OrbitGradients.selected).heightIn(min = 56.dp).clickable { onOpen() }
                 .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1057,13 +1067,14 @@ private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Uni
                 Text(
                     if (isPlaying) "正在播放" else "已暂停",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
             IconButton(onClick = onToggle, modifier = Modifier.size(OrbitSpacing.minTouchTarget)) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "暂停" else "继续播放"
+                    contentDescription = if (isPlaying) "暂停" else "继续播放",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         }
