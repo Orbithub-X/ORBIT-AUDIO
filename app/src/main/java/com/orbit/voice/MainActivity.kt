@@ -43,10 +43,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1305,20 +1301,14 @@ private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
         Modifier.size(32.dp).clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(16.dp)) {
-            if (isPlaying) {
-                val heights = listOf(0.45f, 0.85f, 0.65f, 0.4f)
-                val barW = size.width * 0.14f
-                val gap = size.width * 0.09f
-                heights.forEachIndexed { i, h ->
-                    val bh = size.height * h
-                    drawRoundRect(Color.White, Offset(i * (barW + gap) + gap, (size.height - bh) / 2f), Size(barW, bh), CornerRadius(barW / 2f, barW / 2f))
+        if (isPlaying) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf(7, 13, 10, 6).forEach { h ->
+                    Box(Modifier.width(3.dp).height(h.dp).clip(CircleShape).background(Color.White))
                 }
-            } else {
-                val barW = size.width * 0.18f
-                drawRoundRect(Color.White, Offset(size.width * 0.24f, size.height * 0.2f), Size(barW, size.height * 0.6f), CornerRadius(barW / 2f, barW / 2f))
-                drawRoundRect(Color.White, Offset(size.width * 0.58f, size.height * 0.2f), Size(barW, size.height * 0.6f), CornerRadius(barW / 2f, barW / 2f))
             }
+        } else {
+            Icon(Icons.Filled.Pause, contentDescription = "已暂停", tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1348,7 +1338,7 @@ private fun FullPlayerPage(
                 SmallPlaybackStatusIcon(isPlaying = snapshot.isPlaying, onClick = {})
                 Text(if (snapshot.isPlaying) "正在播放" else "已暂停", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(48.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 listOf(36, 64, 92, 64, 44).forEach { h ->
                     Box(Modifier.padding(horizontal = 5.dp).width(10.dp).height(h.dp).clip(CircleShape).background(Color.White.copy(alpha = if (snapshot.isPlaying) 0.95f else 0.45f)))
