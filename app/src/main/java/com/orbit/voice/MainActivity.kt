@@ -395,7 +395,7 @@ private fun OrbitVoiceApp() {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
                             onClick = { screen = OrbitScreen.GENERATE },
-                            icon = { Box(Modifier.clip(MaterialTheme.shapes.extraLarge).then(if (screen == OrbitScreen.GENERATE) Modifier.background(OrbitGradients.selected) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") } },
+                            icon = { Box((if (screen == OrbitScreen.GENERATE) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") } },
                             label = { Text("朗读") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -408,7 +408,7 @@ private fun OrbitVoiceApp() {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL,
                             onClick = { screen = OrbitScreen.LIBRARY },
-                            icon = { Box(Modifier.clip(MaterialTheme.shapes.extraLarge).then(if (screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL) Modifier.background(OrbitGradients.selected) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") } },
+                            icon = { Box((if (screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") } },
                             label = { Text("音频库") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -421,7 +421,7 @@ private fun OrbitVoiceApp() {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.SETTINGS,
                             onClick = { screen = OrbitScreen.SETTINGS },
-                            icon = { Box(Modifier.clip(MaterialTheme.shapes.extraLarge).then(if (screen == OrbitScreen.SETTINGS) Modifier.background(OrbitGradients.selected) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.Settings, contentDescription = "设置") } },
+                            icon = { Box((if (screen == OrbitScreen.SETTINGS) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.Settings, contentDescription = "设置") } },
                             label = { Text("设置") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
