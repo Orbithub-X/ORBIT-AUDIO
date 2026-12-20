@@ -164,11 +164,11 @@ class PlaybackService : MediaSessionService() {
             .setCallback(controllerAuthorization.callback)
             .setSessionActivity(sessionActivity)
             .build()
-        setDefaultMediaNotificationProvider(
+        setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId("orbit_playback")
                 .setNotificationId(1001)
-                .build()
+                .build().apply { setSmallIcon(R.drawable.ic_notification) }
         )
 
         checkpointJob = serviceScope.launch {
