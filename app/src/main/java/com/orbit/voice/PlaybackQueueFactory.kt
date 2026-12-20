@@ -36,9 +36,12 @@ class PlaybackQueueFactory(
 
         val durations = valid.map { (_, file) ->
             runCatching {
-                MediaMetadataRetriever().use { r ->
-                    r.setDataSource(file.absolutePath)
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally {
+                    retriever.release()
                 }
             }.getOrDefault(0L)
         }
