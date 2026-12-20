@@ -95,6 +95,7 @@ private fun OrbitVoiceApp() {
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
     var chunkSize by remember { mutableStateOf("1200") }
+    var showAdvancedGeneration by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("正在读取本地配置…") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
@@ -442,7 +443,7 @@ private fun OrbitVoiceApp() {
             when (screen) {
                 OrbitScreen.GENERATE -> {
                     Text("朗读", style = MaterialTheme.typography.headlineMedium)
-                    Text("中文 AI 朗读 · 分段生成 MP3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("把长文章变成自己的本地音频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
                 OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -462,20 +463,40 @@ private fun OrbitVoiceApp() {
                         value = article,
                         onValueChange = { article = it },
                         label = { Text("粘贴需要朗读的文章") },
-                        modifier = Modifier.fillMaxWidth().height(190.dp),
-                        minLines = 5
+                        modifier = Modifier.fillMaxWidth().height(260.dp),
+                        minLines = 8,
+                        shape = MaterialTheme.shapes.large,
+                        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface)
                     )
-                    OutlinedTextField(
-                        value = chunkSize,
-                        onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
-                        label = { Text("每段最大字符数（建议 1200，越小越稳定）") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+                    if (article.isBlank()) {
+                        Text("先粘贴文章，再点开始生成", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { showAdvancedGeneration = !showAdvancedGeneration }) {
+                        Text(if (showAdvancedGeneration) "收起高级设置" else "高级设置")
+                    }
+                    if (showAdvancedGeneration) {
+                        OutlinedTextField(
+                            value = chunkSize,
+                            onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
+                            label = { Text("每段最大字符数（建议 1200，越小越稳定）") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GradientPrimaryButton(
-                            enabled = authenticated && !busy && article.isNotBlank(),
+                        GradientPrimaryButton(modifier = Modifier.weight(1f),
+                            enabled = !busy,
+                            highlighted = article.isNotBlank() && !busy,
                             onClick = {
+                                if (article.isBlank()) {
+                                    status = "先粘贴文章，再点开始生成"
+                                    return@GradientPrimaryButton
+                                }
+                                if (!authenticated) {
+                                    status = "请先在设置页验证语音服务"
+                                    screen = OrbitScreen.SETTINGS
+                                    return@GradientPrimaryButton
+                                }
                                 val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1200
                                 val chunks = TextSegmenter.splitText(article, size)
                                 if (chunks.isEmpty()) {
@@ -574,15 +595,25 @@ private fun OrbitVoiceApp() {
                             }
                         ) { Text("取消生成") }
                     }
-                    Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
+                    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(OrbitGradients.selected).padding(16.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (busy) "正在为你生成" else "生成状态", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            if (!busy && (status.contains("失败") || operationStatus.contains("失败"))) {
+                                TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("去音频库重试失败分段") }
+                            }
+                        }
+                    }
                     if (busy) {
                         Box(Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceVariant)) {
                             Box(Modifier.fillMaxWidth(if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f).fillMaxHeight().clip(MaterialTheme.shapes.extraLarge).background(OrbitGradients.brand))
                         }
                     }
                     Text(
-                        "每段完成后会立即保存到应用内部存储。退出应用或系统清理缓存不会删除已保存音频。",
-                        style = MaterialTheme.typography.bodySmall
+                        "每段完成立即保存到本地，退出应用不会丢失。",
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1048,9 +1079,9 @@ private fun SettingsGroupTitle(title: String) {
 
 
 @Composable
-private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String) {
-    Box(Modifier.clip(MaterialTheme.shapes.extraLarge).background(if (enabled) OrbitGradients.brand else OrbitGradients.selected)) {
-        Button(enabled = enabled, onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
+private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String, modifier: Modifier = Modifier, highlighted: Boolean = enabled) {
+    Box(modifier.clip(MaterialTheme.shapes.extraLarge).background(if (highlighted) OrbitGradients.brand else OrbitGradients.selected)) {
+        Button(enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
     }
 }
 
@@ -1201,3 +1232,4 @@ private fun statusLabel(status: String): String = when (status) {
     AudioItemStatus.FAILED -> "失败"
     else -> status
 }
+
