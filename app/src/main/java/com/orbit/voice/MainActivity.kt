@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -97,6 +98,7 @@ private fun OrbitVoiceApp() {
     var chunkSize by remember { mutableStateOf("1200") }
     var showAdvancedGeneration by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("正在读取本地配置…") }
+    var playbackStatus by remember { mutableStateOf("") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
     val generationPaused by operationController.paused.collectAsState()
@@ -600,8 +602,8 @@ private fun OrbitVoiceApp() {
                     Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(OrbitGradients.selected).padding(16.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(if (busy) "正在为你生成" else "生成状态", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            if (!busy && (status.contains("失败") || operationStatus.contains("失败"))) {
+                            Text(if (busy) operationStatus.ifBlank { "正在生成…" } else operationStatus.ifBlank { "粘贴文章后开始生成，已完成分段会立即保存。" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            if (!busy && operationStatus.contains("失败")) {
                                 TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("去音频库重试失败分段") }
                             }
                         }
@@ -625,22 +627,27 @@ private fun OrbitVoiceApp() {
                         GradientPrimaryButton(onClick = { screen = OrbitScreen.GENERATE }, text = "创建第一篇朗读")
                     } else {
                         audioItems.forEach { item ->
-                            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Card(
+                                onClick = {
+                                    selectedItemId = item.id
+                                    screen = OrbitScreen.DETAIL
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
                                 Column(
-                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall)
                                     Text("分段：${item.completedSegments}/${item.totalSegments} · ${statusLabel(item.status)}")
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(onClick = {
-                                            selectedItemId = item.id
-                                            screen = OrbitScreen.DETAIL
-                                        }) { Text("查看分段") }
-                                        OutlinedButton(
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("点按查看分段", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(
                                             onClick = { deleteTarget = item },
-                                            enabled = !busy && mediaController != null
+                                            enabled = !busy && mediaController != null,
+                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                                         ) { Text("删除") }
                                     }
                                 }
@@ -666,11 +673,12 @@ private fun OrbitVoiceApp() {
                                     val started = runCatching {
                                         playbackController.playArticle(selectedItem.id)
                                     }.getOrDefault(false)
-                                    status = if (started) "正在连续播放全文" else "没有可播放的有效分段"
+                                    playbackStatus = if (started) "正在连续播放全文" else "没有可播放的有效分段"
                                 }
                             }
                         ) { Text("播放全文") }
                         PlaybackControls(
+                            playbackStatus = playbackStatus,
                             playbackController = playbackController,
                             controllerConnected = mediaController != null,
                             snapshot = playbackSnapshot,
@@ -777,15 +785,16 @@ private fun OrbitVoiceApp() {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
+                                                colors = if (isCurrentSegment) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
                                                 onClick = {
                                                     scope.launch {
                                                         val started = runCatching {
                                                             playbackController.playSegment(selectedItem.id, segment.segmentIndex)
                                                         }.getOrElse {
-                                                            status = "播放失败：${it.message}"
+                                                            playbackStatus = "播放失败：${it.message}"
                                                             false
                                                         }
-                                                        status = if (started) {
+                                                        playbackStatus = if (started) {
                                                             "正在播放第 ${segment.segmentIndex} 段及后续有效分段"
                                                         } else {
                                                             "没有可播放的有效分段，或播放器服务尚未连接"
@@ -836,8 +845,9 @@ private fun OrbitVoiceApp() {
                                             if (segment.status != AudioSegmentStatus.COMPLETED) {
                                                 TextButton(enabled = !busy, onClick = { editSegment = segment; editSegmentText = segment.segmentText }) { Text("改字") }
                                             }
-                                            OutlinedButton(
+                                            TextButton(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
+                                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                                                 onClick = {
                                                     scope.launch {
                                                         val file = withContext(Dispatchers.IO) {
@@ -854,15 +864,18 @@ private fun OrbitVoiceApp() {
                                                         }
                                                     }
                                                 }
-                                            ) { Text("导出 MP3") }
+                                            ) { Text("导出") }
                                         }
                                     }
                                 }
                             }
                         }
-                        Text(status, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(
+                        if (busy || operationStatus.isNotBlank()) {
+                            Text("生成状态：${operationStatus.ifBlank { "正在生成…" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(
                             onClick = { deleteTarget = selectedItem },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             enabled = !busy
                         ) { Text("删除这篇音频") }
                     }
@@ -1144,8 +1157,10 @@ private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Uni
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackControls(
+    playbackStatus: String,
     playbackController: PlaybackController,
     controllerConnected: Boolean,
     snapshot: PlaybackUiState,
@@ -1157,21 +1172,40 @@ private fun PlaybackControls(
     val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val hasMedia = snapshot.mediaId != null
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("播放控制", style = MaterialTheme.typography.titleMedium)
-            Text(when {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("播放状态", style = MaterialTheme.typography.titleMedium)
+            Text(playbackStatus.ifBlank { when {
                 !hasMedia -> "当前没有播放内容"
                 snapshot.isPlaying -> "正在播放"
                 snapshot.playbackState == Player.STATE_ENDED -> "播放完成"
                 snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"
                 else -> "已暂停"
-            }, style = MaterialTheme.typography.bodySmall)
+            } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
             var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
             LaunchedEffect(progress, isDragging) {
                 if (!isDragging) sliderValue = progress
             }
             Slider(
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                thumb = {
+                    Box(
+                        Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                    )
+                },
+                track = { sliderState ->
+                    val fraction = ((sliderState.value - sliderState.valueRange.start) /
+                        (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
+                    Box(
+                        Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                },
                 value = sliderValue,
                 onValueChange = { fraction ->
                     sliderValue = fraction
