@@ -56,3 +56,30 @@ class WorkerApiClientTest {
         }
     }
 }
+
+class SmartSegmenterTest {
+    @Test fun englishLongTextFewerPlaybackSegments() {
+        val sentence = "The quick brown fox jumps over the lazy dog near the river bank. "
+        val source = sentence.repeat(400)
+        val parts = TextSegmenter.splitForPlayback(source, 5)
+        assertTrue(parts.size in 3..6)
+        parts.forEach { assertTrue(TextSegmenter.estimatedMinutes(it) < 8.0) }
+    }
+    @Test fun chinesePlaybackNearTarget() {
+        val source = "这是一段中文内容，用来验证智能分段。".repeat(200)
+        val parts = TextSegmenter.splitForPlayback(source, 5)
+        assertTrue(parts.size in 2..4)
+    }
+    @Test fun requestPiecesStaySafe() {
+        val source = "word ".repeat(3000)
+        val pieces = TextSegmenter.splitForRequest(source)
+        assertTrue(pieces.size >= 3)
+        pieces.forEach { assertTrue(TextSegmenter.readingUnits(it) <= 1150) }
+    }
+    @Test fun paragraphsKeepBoundaries() {
+        val source = "# 标题\n\n第一段内容。\n\n第二段内容。"
+        val parts = TextSegmenter.splitForPlayback(source, 5)
+        assertEquals(1, parts.size)
+        assertTrue(parts.first().contains("第一段"))
+    }
+}
