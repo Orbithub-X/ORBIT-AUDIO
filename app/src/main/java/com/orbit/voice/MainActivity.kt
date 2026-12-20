@@ -442,7 +442,7 @@ private fun OrbitVoiceApp() {
             when (screen) {
                 OrbitScreen.GENERATE -> {
                     Text("朗读", style = MaterialTheme.typography.headlineMedium)
-                    Text("中文 AI 朗读 · 分段生成 MP3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("把长文章变成自己的本地音频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
                 OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -462,8 +462,10 @@ private fun OrbitVoiceApp() {
                         value = article,
                         onValueChange = { article = it },
                         label = { Text("粘贴需要朗读的文章") },
-                        modifier = Modifier.fillMaxWidth().height(190.dp),
-                        minLines = 5
+                        modifier = Modifier.fillMaxWidth().height(260.dp),
+                        minLines = 8,
+                        shape = MaterialTheme.shapes.large,
+                        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface)
                     )
                     OutlinedTextField(
                         value = chunkSize,
@@ -473,7 +475,7 @@ private fun OrbitVoiceApp() {
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GradientPrimaryButton(
+                        GradientPrimaryButton(modifier = Modifier.weight(1f),
                             enabled = authenticated && !busy && article.isNotBlank(),
                             onClick = {
                                 val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1200
@@ -574,7 +576,15 @@ private fun OrbitVoiceApp() {
                             }
                         ) { Text("取消生成") }
                     }
-                    Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium)
+                    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(OrbitGradients.selected).padding(16.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (busy) "正在为你生成" else "生成状态", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(if (busy) operationStatus.ifBlank { status } else status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            if (!busy && (status.contains("失败") || operationStatus.contains("失败"))) {
+                                TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("去音频库重试失败分段") }
+                            }
+                        }
+                    }
                     if (busy) {
                         Box(Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceVariant)) {
                             Box(Modifier.fillMaxWidth(if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f).fillMaxHeight().clip(MaterialTheme.shapes.extraLarge).background(OrbitGradients.brand))
@@ -1048,9 +1058,9 @@ private fun SettingsGroupTitle(title: String) {
 
 
 @Composable
-private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String) {
-    Box(Modifier.clip(MaterialTheme.shapes.extraLarge).background(if (enabled) OrbitGradients.brand else OrbitGradients.selected)) {
-        Button(enabled = enabled, onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
+private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String, modifier: Modifier = Modifier) {
+    Box(modifier.clip(MaterialTheme.shapes.extraLarge).background(if (enabled) OrbitGradients.brand else OrbitGradients.selected)) {
+        Button(enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
     }
 }
 
