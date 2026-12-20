@@ -40,6 +40,13 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,7 +78,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS }
+private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS, PLAYER }
 
 @Composable
 private fun OrbitVoiceApp() {
@@ -388,7 +395,7 @@ private fun OrbitVoiceApp() {
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 Column {
-                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL) {
+                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL && screen != OrbitScreen.PLAYER) {
                         val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
                         MiniPlayerBar(
                             title = audioItems.firstOrNull { it.id == playingArticleId }?.title ?: "正在播放",
@@ -402,12 +409,12 @@ private fun OrbitVoiceApp() {
                             onOpen = {
                                 if (playingArticleId != null) {
                                     selectedItemId = playingArticleId
-                                    screen = OrbitScreen.DETAIL
+                                    screen = OrbitScreen.PLAYER
                                 }
                             }
                         )
                     }
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                    if (screen != OrbitScreen.PLAYER) NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
                             onClick = { screen = OrbitScreen.GENERATE },
@@ -451,18 +458,38 @@ private fun OrbitVoiceApp() {
                 }
             }
         ) { innerPadding ->
-        Column(
+        if (screen == OrbitScreen.PLAYER) {
+            val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
+            val playingItem = audioItems.firstOrNull { it.id == (playingArticleId ?: selectedItemId) } ?: selectedItem
+            FullPlayerPage(
+                title = playingItem?.title ?: "正在播放",
+                subtitle = playingItem?.let { "${it.completedSegments}/${it.totalSegments} 段" } ?: "",
+                playbackController = playbackController,
+                controllerConnected = mediaController != null,
+                snapshot = playbackSnapshot,
+                onBack = { screen = if (selectedItemId != null) OrbitScreen.DETAIL else OrbitScreen.LIBRARY }
+            )
+        } else Column(
             Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (screen) {
-                OrbitScreen.GENERATE -> {
-                    Text("朗读", style = MaterialTheme.typography.headlineMedium)
-                    Text("把长文章变成自己的本地音频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (playbackSnapshot.mediaId != null) {
+                    SmallPlaybackStatusIcon(isPlaying = playbackSnapshot.isPlaying, onClick = {
+                        PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)?.let { selectedItemId = it }
+                        screen = OrbitScreen.PLAYER
+                    })
                 }
-                OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
-                OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
-                OrbitScreen.DETAIL -> TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
+                when (screen) {
+                    OrbitScreen.GENERATE -> Column {
+                        Text("朗读", style = MaterialTheme.typography.headlineMedium)
+                        Text("把长文章变成自己的本地音频", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
+                    OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
+                    OrbitScreen.DETAIL -> TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
+                    OrbitScreen.PLAYER -> {}
+                }
             }
 
             when (screen) {
@@ -688,17 +715,13 @@ private fun OrbitVoiceApp() {
                                         playbackController.playArticle(selectedItem.id)
                                     }.getOrDefault(false)
                                     playbackStatus = if (started) "正在连续播放全文" else "没有可播放的有效分段"
+                                    if (started) screen = OrbitScreen.PLAYER
                                 }
                             }
                         ) { Text("播放全文") }
-                        PlaybackControls(
-                            playbackStatus = playbackStatus,
-                            playbackController = playbackController,
-                            controllerConnected = mediaController != null,
-                            snapshot = playbackSnapshot,
-                            speedMenuExpanded = speedMenuExpanded,
-                            onSpeedMenuExpanded = { speedMenuExpanded = it }
-                        )
+                        if (playbackSnapshot.mediaId != null) {
+                            OutlinedButton(onClick = { screen = OrbitScreen.PLAYER }) { Text("打开播放页") }
+                        }
                         run {
                             val done = selectedSegments.count { it.status == AudioSegmentStatus.COMPLETED }
                             val failed = selectedSegments.count { it.status == AudioSegmentStatus.FAILED }
@@ -782,7 +805,10 @@ private fun OrbitVoiceApp() {
                                         Modifier.fillMaxWidth().padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = if (isCurrentSegment) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (isCurrentSegment) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                            Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = if (isCurrentSegment) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        }
                                         Text(
                                             when (segment.status) {
                                                 AudioSegmentStatus.PENDING -> "等待生成"
@@ -1259,6 +1285,121 @@ private fun PlaybackControls(
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(32.dp).clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            if (isPlaying) {
+                val heights = listOf(0.45f, 0.85f, 0.65f, 0.4f)
+                val barW = size.width * 0.14f
+                val gap = size.width * 0.09f
+                heights.forEachIndexed { i, h ->
+                    val bh = size.height * h
+                    drawRoundRect(Color.White, Offset(i * (barW + gap) + gap, (size.height - bh) / 2f), Size(barW, bh), CornerRadius(barW / 2f, barW / 2f))
+                }
+            } else {
+                val barW = size.width * 0.18f
+                drawRoundRect(Color.White, Offset(size.width * 0.24f, size.height * 0.2f), Size(barW, size.height * 0.6f), CornerRadius(barW / 2f, barW / 2f))
+                drawRoundRect(Color.White, Offset(size.width * 0.58f, size.height * 0.2f), Size(barW, size.height * 0.6f), CornerRadius(barW / 2f, barW / 2f))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullPlayerPage(
+    title: String,
+    subtitle: String,
+    playbackController: PlaybackController,
+    controllerConnected: Boolean,
+    snapshot: PlaybackUiState,
+    onBack: () -> Unit
+) {
+    val duration = snapshot.durationMs
+    val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
+    var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
+    LaunchedEffect(progress, isDragging) { if (!isDragging) sliderValue = progress }
+    Box(Modifier.fillMaxSize().background(OrbitGradients.player)) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconButton(onClick = onBack) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "收起播放页", tint = Color.White) }
+                SmallPlaybackStatusIcon(isPlaying = snapshot.isPlaying, onClick = {})
+                Text(if (snapshot.isPlaying) "正在播放" else "已暂停", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                listOf(36, 64, 92, 64, 44).forEach { h ->
+                    Box(Modifier.padding(horizontal = 5.dp).width(10.dp).height(h.dp).clip(CircleShape).background(Color.White.copy(alpha = if (snapshot.isPlaying) 0.95f else 0.45f)))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                thumb = { Box(Modifier.size(18.dp).clip(CircleShape).background(Color.White)) },
+                track = { sliderState ->
+                    val fraction = ((sliderState.value - sliderState.valueRange.start) / (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Color.White))
+                    }
+                },
+                value = sliderValue,
+                onValueChange = { sliderValue = it; isDragging = true },
+                onValueChangeFinished = {
+                    if (duration != null && duration > 0L) playbackController.seekTo((sliderValue * duration).toLong())
+                    isDragging = false
+                },
+                enabled = controllerConnected && duration != null && duration > 0L,
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f))
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration(snapshot.currentPositionMs), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                Text(duration?.let { formatDuration(it) } ?: "--:--", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(enabled = controllerConnected, onClick = { playbackController.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "上一段", tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+                Spacer(Modifier.width(24.dp))
+                Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White).clickable(enabled = controllerConnected) {
+                    if (snapshot.isPlaying) playbackController.pause() else {
+                        if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
+                        playbackController.play()
+                    }
+                }, contentAlignment = Alignment.Center) {
+                    Icon(if (snapshot.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (snapshot.isPlaying) "暂停" else "继续播放", tint = OrbitColors.navy800, modifier = Modifier.size(40.dp))
+                }
+                Spacer(Modifier.width(24.dp))
+                IconButton(enabled = controllerConnected, onClick = { playbackController.seekToNext() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "下一段", tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                PlaybackStateRules.supportedSpeeds.forEach { speed ->
+                    val selected = kotlin.math.abs(snapshot.speed - speed) < 0.01f
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).clip(MaterialTheme.shapes.extraLarge)
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.18f))
+                            .clickable(enabled = controllerConnected) { playbackController.setPlaybackSpeed(speed) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text("${"%.1f".format(speed)}倍", color = if (selected) OrbitColors.navy800 else Color.White, style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
