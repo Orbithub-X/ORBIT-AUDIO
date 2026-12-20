@@ -47,7 +47,7 @@ class PlaybackQueueFactory(
         }
         val mediaItems = valid.mapIndexed { index, (segment, file) ->
             val remainingMs = durations.drop(index).sum()
-            val remainingText = if (remainingMs > 0L) " · 剩余约 ${((remainingMs + 59999L) / 60000L).coerceAtLeast(1L)} 分钟" else 
+            val remainingText = if (remainingMs > 0L) " · 剩余约 ${((remainingMs + 59999L) / 60000L).coerceAtLeast(1L)} 分钟" else ""
             MediaItem.Builder()
                 .setMediaId(PlaybackStateRules.mediaId(articleId, segment.segmentIndex))
                 .setUri(Uri.fromFile(file))
