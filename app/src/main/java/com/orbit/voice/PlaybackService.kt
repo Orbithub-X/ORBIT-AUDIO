@@ -8,7 +8,7 @@ import androidx.media3.common.ForwardingPlayer
 import android.util.Log
 import android.app.PendingIntent
 import android.content.Intent
-import androidx.media3.session.DefaultMediaNotification
+import androidx.media3.session.DefaultMediaNotificationProvider
 import android.os.Process
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -163,7 +163,7 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
         setDefaultMediaNotificationProvider(
-            DefaultMediaNotification.Provider.Builder(this)
+            DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId("orbit_playback")
                 .setNotificationId(1001)
                 .build()
