@@ -83,3 +83,5 @@ class SmartSegmenterTest {
         assertTrue(parts.first().contains("第一段"))
     }
 }
+
+// smart segmentation coverage
