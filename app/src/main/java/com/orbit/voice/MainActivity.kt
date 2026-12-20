@@ -22,15 +22,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -54,7 +67,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL }
+private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS }
 
 @Composable
 private fun OrbitVoiceApp() {
@@ -352,147 +365,96 @@ private fun OrbitVoiceApp() {
 
     OrbitTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Orbit Audio", style = MaterialTheme.typography.headlineMedium)
-            Text("中文 AI 朗读 · 分段生成 MP3")
-            if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("开启通知权限以接收普通应用通知", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }) { Text("开启通知") }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { screen = OrbitScreen.GENERATE }) {
-                    Text(if (screen == OrbitScreen.GENERATE) "• 开始朗读" else "开始朗读")
-                }
-                TextButton(onClick = { screen = OrbitScreen.LIBRARY }) {
-                    Text(if (screen == OrbitScreen.LIBRARY) "• 音频库" else "音频库")
-                }
-                if (screen == OrbitScreen.DETAIL && selectedItemId != null) {
-                    TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回列表") }
-                }
-            }
-            HorizontalDivider()
-
-            when (screen) {
-                OrbitScreen.GENERATE -> {
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it.trim(); authenticated = false },
-                        label = { Text("Cloudflare Worker 地址") },
-                        placeholder = { Text("https://your-worker.workers.dev") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; authenticated = false },
-                        label = { Text("工具访问密码") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
-                                )
-                            }
-                        }
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !busy, onClick = {
-                            val normalizedUrl = runCatching { WorkerApiClient.normalizeBase(serverUrl) }.getOrElse {
-                                status = "服务器地址无效：必须使用 HTTPS 地址"
-                                return@Button
-                            }
-                            if (password.isEmpty()) {
-                                status = "请输入工具访问密码"
-                                return@Button
-                            }
-                            scope.launch {
-                                status = "正在验证服务端…"
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching { WorkerApiClient.authenticate(normalizedUrl, password) }
-                                        .getOrElse { AuthResult.NetworkError }
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                Column {
+                    if (playbackSnapshot.mediaId != null) {
+                        val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
+                        MiniPlayerBar(
+                            title = audioItems.firstOrNull { it.id == playingArticleId }?.title ?: "正在播放",
+                            isPlaying = playbackSnapshot.isPlaying,
+                            onToggle = {
+                                if (playbackSnapshot.isPlaying) playbackController.pause() else {
+                                    if (playbackSnapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
+                                    playbackController.play()
                                 }
-                                when (result) {
-                                    AuthResult.Authenticated -> {
-                                        try {
-                                            withContext(Dispatchers.IO) {
-                                                credentialStore.save(normalizedUrl, password)
-                                            }
-                                            serverUrl = normalizedUrl
-                                            authenticated = true
-                                            status = "服务端连接成功，安全配置已保存"
-                                        } catch (_: Exception) {
-                                            authenticated = true
-                                            status = "服务端验证成功，但本地安全保存失败；本次可用，重启后需重新配置"
-                                        }
-                                    }
-                                    AuthResult.Unauthorized -> {
-                                        authenticated = false
-                                        status = "验证失败：访问密码错误或已失效。原有已保存配置未被覆盖"
-                                    }
-                                    is AuthResult.ServerError -> {
-                                        authenticated = false
-                                        status = "服务器暂时异常（HTTP ${result.statusCode}），请稍后重试；未修改已保存配置"
-                                    }
-                                    is AuthResult.HttpError -> {
-                                        authenticated = false
-                                        status = "验证请求失败（HTTP ${result.statusCode}），请检查 Worker 地址；未修改已保存配置"
-                                    }
-                                    AuthResult.NetworkError -> {
-                                        authenticated = false
-                                        status = "网络连接失败，请检查网络后重试；未修改已保存配置"
-                                    }
-                                }
-                            }
-                        }) { Text("验证并保存配置") }
-                        Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp))
-                    }
-                    TextButton(onClick = { showClearConfirmation = true }, enabled = !busy) {
-                        Text("清除已保存配置")
-                    }
-                    if (showClearConfirmation) {
-                        AlertDialog(
-                            onDismissRequest = { showClearConfirmation = false },
-                            title = { Text("清除本地配置？") },
-                            text = { Text("这将同时删除已保存的 Worker 地址、加密访问密码及对应的 Android Keystore 密钥。此操作不可撤销。") },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        try {
-                                            withContext(Dispatchers.IO) { credentialStore.clear() }
-                                            serverUrl = ""
-                                            password = ""
-                                            passwordVisible = false
-                                            authenticated = false
-                                            showClearConfirmation = false
-                                            status = "本地配置已清除，请重新输入服务器地址和访问密码"
-                                        } catch (_: Exception) {
-                                            showClearConfirmation = false
-                                            status = "清除配置未能完全完成，请重试"
-                                        }
-                                    }
-                                }) { Text("确认清除") }
                             },
-                            dismissButton = {
-                                TextButton(onClick = { showClearConfirmation = false }) { Text("取消") }
+                            onOpen = {
+                                if (playingArticleId != null) {
+                                    selectedItemId = playingArticleId
+                                    screen = OrbitScreen.DETAIL
+                                }
                             }
                         )
                     }
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBarItem(
+                            selected = screen == OrbitScreen.GENERATE,
+                            onClick = { screen = OrbitScreen.GENERATE },
+                            icon = { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") },
+                            label = { Text("朗读") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                        NavigationBarItem(
+                            selected = screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL,
+                            onClick = { screen = OrbitScreen.LIBRARY },
+                            icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") },
+                            label = { Text("音频库") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                        NavigationBarItem(
+                            selected = screen == OrbitScreen.SETTINGS,
+                            onClick = { screen = OrbitScreen.SETTINGS },
+                            icon = { Icon(Icons.Filled.Settings, contentDescription = "设置") },
+                            label = { Text("设置") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+        Column(
+            Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (screen) {
+                OrbitScreen.GENERATE -> {
+                    Text("朗读", style = MaterialTheme.typography.headlineMedium)
+                    Text("中文 AI 朗读 · 分段生成 MP3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
+                OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
+                OrbitScreen.DETAIL -> TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
+            }
 
-                    HorizontalDivider()
+            when (screen) {
+                OrbitScreen.GENERATE -> {
+                    if (!authenticated) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("语音服务尚未验证", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { screen = OrbitScreen.SETTINGS }) { Text("去设置") }
+                        }
+                        HorizontalDivider()
+                    }
                     OutlinedTextField(
                         value = article,
                         onValueChange = { article = it },
@@ -623,26 +585,8 @@ private fun OrbitVoiceApp() {
                 }
 
                 OrbitScreen.LIBRARY -> {
-                    Text("本地音频库", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "迁移数据：旧版导出 ZIP 数据包，再在新版导入。数据包不包含 Worker 地址和访问密码。导入不会覆盖现有文章。",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = !busy && !transferBusy,
-                            onClick = { exportLauncher.launch("orbit-audio-data.zip") }
-                        ) { Text(if (transferBusy) "处理中…" else "导出全部数据") }
-                        OutlinedButton(
-                            enabled = !busy && !transferBusy,
-                            onClick = {
-                                importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
-                            }
-                        ) { Text("导入数据包") }
-                    }
-                    Text(status, style = MaterialTheme.typography.bodySmall)
                     if (audioItems.isEmpty()) {
-                        Text("这里还没有音频。先粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。")
+                        Text("这里还没有音频。在朗读页粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。")
                         Button(onClick = { screen = OrbitScreen.GENERATE }) { Text("创建第一篇朗读") }
                     } else {
                         audioItems.forEach { item ->
@@ -651,7 +595,7 @@ private fun OrbitVoiceApp() {
                                     Modifier.fillMaxWidth().padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall)
                                     Text("分段：${item.completedSegments}/${item.totalSegments} · ${statusLabel(item.status)}")
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -675,7 +619,7 @@ private fun OrbitVoiceApp() {
                         Text("找不到这篇音频记录，可能已被删除。")
                         Button(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
                     } else {
-                        Text(selectedItem.title, style = MaterialTheme.typography.titleLarge)
+                        Text(selectedItem.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             "${formatTime(selectedItem.createdAt)} · ${selectedItem.completedSegments}/${selectedItem.totalSegments} 段 · ${statusLabel(selectedItem.status)}",
                             style = MaterialTheme.typography.bodySmall
@@ -714,7 +658,7 @@ private fun OrbitVoiceApp() {
                                     enabled = !busy,
                                     onClick = {
                                         if (!authenticated) {
-                                            status = "请先在开始朗读页验证 Worker 配置，再继续生成"
+                                            status = "请先在设置页验证 Worker 配置，再继续生成"
                                             return@OutlinedButton
                                         }
                                         operationController.updateContentId(selectedItem.id)
@@ -818,7 +762,7 @@ private fun OrbitVoiceApp() {
                                                     enabled = !busy && segment.segmentText.isNotBlank(),
                                                     onClick = {
                                                         if (!authenticated) {
-                                                            status = "请先在开始朗读页验证 Worker 配置，再重试该分段"
+                                                            status = "请先在设置页验证 Worker 配置，再重试该分段"
                                                             return@OutlinedButton
                                                         }
                                                         operationController.updateContentId(selectedItem.id)
@@ -884,9 +828,163 @@ private fun OrbitVoiceApp() {
                         ) { Text("删除这篇音频") }
                     }
                 }
+                OrbitScreen.SETTINGS -> {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsGroupTitle("常用")
+            if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("开启通知权限以接收普通应用通知", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }) { Text("开启通知") }
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("提示：免费模型可能限流或暂时不可用；已成功保存的音频不会因后续分段失败而删除。")
+
+                    if (!NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget), verticalAlignment = Alignment.CenterVertically) {
+                            Text("通知权限", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            Text("已开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider()
+                    SettingsGroupTitle("数据")
+                    Text(
+                        "迁移数据：旧版导出 ZIP 数据包，再在新版导入。数据包不包含 Worker 地址和访问密码。导入不会覆盖现有文章。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !busy && !transferBusy,
+                            onClick = { exportLauncher.launch("orbit-audio-data.zip") }
+                        ) { Text(if (transferBusy) "处理中…" else "导出全部数据") }
+                        OutlinedButton(
+                            enabled = !busy && !transferBusy,
+                            onClick = {
+                                importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            }
+                        ) { Text("导入数据包") }
+                    }
+                    HorizontalDivider()
+                    SettingsGroupTitle("语音服务")
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it.trim(); authenticated = false },
+                        label = { Text("Cloudflare Worker 地址") },
+                        placeholder = { Text("https://your-worker.workers.dev") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; authenticated = false },
+                        label = { Text("工具访问密码") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                )
+                            }
+                        }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !busy, onClick = {
+                            val normalizedUrl = runCatching { WorkerApiClient.normalizeBase(serverUrl) }.getOrElse {
+                                status = "服务器地址无效：必须使用 HTTPS 地址"
+                                return@Button
+                            }
+                            if (password.isEmpty()) {
+                                status = "请输入工具访问密码"
+                                return@Button
+                            }
+                            scope.launch {
+                                status = "正在验证服务端…"
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { WorkerApiClient.authenticate(normalizedUrl, password) }
+                                        .getOrElse { AuthResult.NetworkError }
+                                }
+                                when (result) {
+                                    AuthResult.Authenticated -> {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                credentialStore.save(normalizedUrl, password)
+                                            }
+                                            serverUrl = normalizedUrl
+                                            authenticated = true
+                                            status = "服务端连接成功，安全配置已保存"
+                                        } catch (_: Exception) {
+                                            authenticated = true
+                                            status = "服务端验证成功，但本地安全保存失败；本次可用，重启后需重新配置"
+                                        }
+                                    }
+                                    AuthResult.Unauthorized -> {
+                                        authenticated = false
+                                        status = "验证失败：访问密码错误或已失效。原有已保存配置未被覆盖"
+                                    }
+                                    is AuthResult.ServerError -> {
+                                        authenticated = false
+                                        status = "服务器暂时异常（HTTP ${result.statusCode}），请稍后重试；未修改已保存配置"
+                                    }
+                                    is AuthResult.HttpError -> {
+                                        authenticated = false
+                                        status = "验证请求失败（HTTP ${result.statusCode}），请检查 Worker 地址；未修改已保存配置"
+                                    }
+                                    AuthResult.NetworkError -> {
+                                        authenticated = false
+                                        status = "网络连接失败，请检查网络后重试；未修改已保存配置"
+                                    }
+                                }
+                            }
+                        }) { Text("验证并保存配置") }
+                        Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp))
+                    }
+                    HorizontalDivider()
+                    SettingsGroupTitle("危险操作")
+                    TextButton(onClick = { showClearConfirmation = true }, enabled = !busy) {
+                        Text("清除已保存配置", color = MaterialTheme.colorScheme.error)
+                    }
+                    if (showClearConfirmation) {
+                        AlertDialog(
+                            onDismissRequest = { showClearConfirmation = false },
+                            title = { Text("清除本地配置？") },
+                            text = { Text("这将同时删除已保存的 Worker 地址、加密访问密码及对应的 Android Keystore 密钥。此操作不可撤销。") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) { credentialStore.clear() }
+                                            serverUrl = ""
+                                            password = ""
+                                            passwordVisible = false
+                                            authenticated = false
+                                            showClearConfirmation = false
+                                            status = "本地配置已清除，请重新输入服务器地址和访问密码"
+                                        } catch (_: Exception) {
+                                            showClearConfirmation = false
+                                            status = "清除配置未能完全完成，请重试"
+                                        }
+                                    }
+                                }) { Text("确认清除") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showClearConfirmation = false }) { Text("取消") }
+                            }
+                        )
+                    }
+
+                }
+            }
+            if (screen == OrbitScreen.GENERATE) {
+                Spacer(Modifier.height(12.dp))
+                Text("提示：免费模型可能限流或暂时不可用；已成功保存的音频不会因后续分段失败而删除。", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         }
     }
 
@@ -932,6 +1030,43 @@ private fun OrbitVoiceApp() {
             }
         )
     }
+    }
+}
+
+
+@Composable
+private fun SettingsGroupTitle(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = OrbitSpacing.compact)
+    )
+}
+
+@Composable
+private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, tonalElevation = 2.dp) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen() }
+                .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (isPlaying) "正在播放" else "已暂停",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onToggle, modifier = Modifier.size(OrbitSpacing.minTouchTarget)) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "暂停" else "继续播放"
+                )
+            }
+        }
     }
 }
 
