@@ -72,16 +72,23 @@ import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
+    private val openPlayerRequest = androidx.compose.runtime.mutableStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { OrbitVoiceApp() }
+        if (intent?.getBooleanExtra("open_player", false) == true) openPlayerRequest.value++
+        setContent { OrbitVoiceApp(openPlayerRequest.value) }
+    }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_player", false)) openPlayerRequest.value++
     }
 }
 
 private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS, PLAYER }
 
 @Composable
-private fun OrbitVoiceApp() {
+private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
@@ -89,7 +96,8 @@ private fun OrbitVoiceApp() {
     val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
 
-    var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
+    var screen by remember { mutableStateOf(if (openPlayerRequest > 0) OrbitScreen.PLAYER else OrbitScreen.GENERATE) }
+    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0) screen = OrbitScreen.PLAYER }
     var selectedItemId by remember { mutableStateOf<String?>(null) }
     val selectedSegmentsFlow = remember(selectedItemId) {
         audioRepository.observeSegments(selectedItemId.orEmpty())
@@ -920,6 +928,7 @@ private fun OrbitVoiceApp() {
                         ) { Text("删除这篇音频") }
                     }
                 }
+                OrbitScreen.PLAYER -> {}
                 OrbitScreen.SETTINGS -> {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingsGroupTitle("常用")

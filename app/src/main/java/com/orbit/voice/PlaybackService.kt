@@ -6,6 +6,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.ForwardingPlayer
 import android.util.Log
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.media3.session.DefaultMediaNotification
 import android.os.Process
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -149,9 +152,24 @@ class PlaybackService : MediaSessionService() {
                 exoPlayer.seekToNextMediaItem()
             }
         }
+        val sessionActivity = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).putExtra("open_player", true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(controllerAuthorization.callback)
+            .setSessionActivity(sessionActivity)
             .build()
+        setMediaNotificationProvider(
+            DefaultMediaNotification.Provider.Builder(this)
+                .setChannelId("orbit_playback")
+                .setChannelName("播放")
+                .setNotificationId(1001)
+                .build()
+                .apply { setSmallIcon(R.drawable.ic_notification) }
+        )
 
         checkpointJob = serviceScope.launch {
             while (isActive) {
