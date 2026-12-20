@@ -1297,6 +1297,107 @@ private fun PlaybackControls(
 
 @Composable
 private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
+    Row(Modifier.clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(24.dp))
+        Text(if (isPlaying) "暂停" else "播放", color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaybackControls(
+    playbackStatus: String,
+    playbackController: PlaybackController,
+    controllerConnected: Boolean,
+    snapshot: PlaybackUiState,
+    speedMenuExpanded: Boolean,
+    onSpeedMenuExpanded: (Boolean) -> Unit
+) {
+    val duration = snapshot.durationMs
+    val remaining = PlaybackStateRules.remainingDurationMs(duration, snapshot.currentPositionMs)
+    val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val hasMedia = snapshot.mediaId != null
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("播放状态", style = MaterialTheme.typography.titleMedium)
+            Text(playbackStatus.ifBlank { when {
+                !hasMedia -> "当前没有播放内容"
+                snapshot.isPlaying -> "正在播放"
+                snapshot.playbackState == Player.STATE_ENDED -> "播放完成"
+                snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"
+                else -> "已暂停"
+            } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
+            var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
+            LaunchedEffect(progress, isDragging) {
+                if (!isDragging) sliderValue = progress
+            }
+            Slider(
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                thumb = {
+                    Box(
+                        Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                    )
+                },
+                track = { sliderState ->
+                    val fraction = ((sliderState.value - sliderState.valueRange.start) /
+                        (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
+                    Box(
+                        Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                },
+                value = sliderValue,
+                onValueChange = { fraction ->
+                    sliderValue = fraction
+                    isDragging = true
+                },
+                onValueChangeFinished = {
+                    if (duration != null && duration > 0L) {
+                        playbackController.seekTo((sliderValue * duration).toLong())
+                    }
+                    isDragging = false
+                },
+                enabled = controllerConnected && duration != null && duration > 0L,
+                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = MaterialTheme.colorScheme.primaryContainer)
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
+                Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToPrevious() }) { Text("上一段") }
+                Button(enabled = controllerConnected && hasMedia, onClick = {
+                    if (snapshot.isPlaying) playbackController.pause() else {
+                        if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
+                        playbackController.play()
+                    }
+                }) { Text(if (snapshot.isPlaying) "暂停" else "继续") }
+                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToNext() }) { Text("下一段") }
+                Box {
+                    OutlinedButton(enabled = controllerConnected, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.1f".format(snapshot.speed)}倍") }
+                    DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { onSpeedMenuExpanded(false) }) {
+                        PlaybackStateRules.supportedSpeeds.forEach { speed ->
+                            DropdownMenuItem(text = { Text("${"%.1f".format(speed)}倍") }, onClick = {
+                                playbackController.setPlaybackSpeed(speed)
+                                onSpeedMenuExpanded(false)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.size(32.dp).clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() },
         contentAlignment = Alignment.Center
@@ -1336,7 +1437,7 @@ private fun FullPlayerPage(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconButton(onClick = onBack) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "收起播放页", tint = Color.White) }
                 SmallPlaybackStatusIcon(isPlaying = snapshot.isPlaying, onClick = {})
-                Text(if (snapshot.isPlaying) "正在播放" else "已暂停", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+                Text(if (snapshot.isPlaying) "正在播放，点按暂停" else "已暂停，点按播放", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(48.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
