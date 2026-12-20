@@ -95,7 +95,7 @@ private fun OrbitVoiceApp() {
     var passwordVisible by remember { mutableStateOf(false) }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
-    var chunkSize by remember { mutableStateOf("1200") }
+    var targetMinutes by remember { mutableStateOf(5) }
     var showAdvancedGeneration by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("正在读取本地配置…") }
     var playbackStatus by remember { mutableStateOf("") }
@@ -274,6 +274,17 @@ private fun OrbitVoiceApp() {
     }
 
     suspend fun generateBytesWithRetry(segmentIndex: Int, text: String, depth: Int = 0): ByteArray {
+        if (depth == 0) {
+            val pieces = TextSegmenter.splitForRequest(text)
+            if (pieces.size > 1) {
+                val combined = java.io.ByteArrayOutputStream()
+                for ((pieceIndex, piece) in pieces.withIndex()) {
+                    operationController.updateStatus("正在生成第 $segmentIndex 段（内部小块 ${pieceIndex + 1}/${pieces.size}）…")
+                    combined.write(generateBytesWithRetry(segmentIndex, piece, depth + 1))
+                }
+                return combined.toByteArray()
+            }
+        }
         var lastError: Exception? = null
         for (attempt in 1..GenerationRetryRules.MAX_ATTEMPTS) {
             if (operationController.paused.value) {
@@ -479,13 +490,17 @@ private fun OrbitVoiceApp() {
                         Text(if (showAdvancedGeneration) "收起高级设置" else "高级设置")
                     }
                     if (showAdvancedGeneration) {
-                        OutlinedTextField(
-                            value = chunkSize,
-                            onValueChange = { chunkSize = it.filter(Char::isDigit).take(5) },
-                            label = { Text("每段最大字符数（建议 1200，越小越稳定）") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
+                        Text("每段目标时长", style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(3, 5, 8).forEach { minutes ->
+                                FilterChip(
+                                    selected = targetMinutes == minutes,
+                                    onClick = { targetMinutes = minutes },
+                                    label = { Text("约 $minutes 分钟") }
+                                )
+                            }
+                        }
+                        Text("按段落和句子自然分段，内部请求自动控制在安全长度。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GradientPrimaryButton(modifier = Modifier.weight(1f),
@@ -501,8 +516,7 @@ private fun OrbitVoiceApp() {
                                     screen = OrbitScreen.SETTINGS
                                     return@GradientPrimaryButton
                                 }
-                                val size = chunkSize.toIntOrNull()?.coerceIn(200, 4000) ?: 1200
-                                val chunks = TextSegmenter.splitText(article, size)
+                                val chunks = TextSegmenter.splitForPlayback(article, targetMinutes)
                                 if (chunks.isEmpty()) {
                                     status = "没有可朗读的文本"
                                     return@GradientPrimaryButton
