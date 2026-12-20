@@ -388,7 +388,7 @@ private fun OrbitVoiceApp() {
                             }
                         )
                     }
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
                             onClick = { screen = OrbitScreen.GENERATE },
@@ -1046,7 +1046,7 @@ private fun SettingsGroupTitle(title: String) {
 
 @Composable
 private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, tonalElevation = 2.dp) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen() }
                 .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
@@ -1057,13 +1057,14 @@ private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Uni
                 Text(
                     if (isPlaying) "正在播放" else "已暂停",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
             IconButton(onClick = onToggle, modifier = Modifier.size(OrbitSpacing.minTouchTarget)) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "暂停" else "继续播放"
+                    contentDescription = if (isPlaying) "暂停" else "继续播放",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         }
