@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import android.net.Uri
 import android.content.pm.PackageManager
@@ -22,6 +23,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -473,8 +477,16 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                 snapshot = playbackSnapshot,
                 onBack = { screen = if (selectedItemId != null) OrbitScreen.DETAIL else OrbitScreen.LIBRARY }
             )
-        } else Column(
-            Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
+        } else {
+            val pageAlpha = remember { Animatable(1f) }
+            val pageOffset = remember { Animatable(0f) }
+            LaunchedEffect(screen) {
+                pageAlpha.snapTo(0.35f); pageOffset.snapTo(24f)
+                launch { pageAlpha.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 220f)) }
+                pageOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 200f))
+            }
+            Column(
+            Modifier.fillMaxSize().padding(innerPadding).graphicsLayer { alpha = pageAlpha.value; translationY = pageOffset.value }.verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1154,6 +1166,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
         )
     }
     }
+    }
 }
 
 
@@ -1300,117 +1313,6 @@ private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
     Row(Modifier.clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(24.dp))
         Text(if (isPlaying) "暂停" else "播放", color = Color.White, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlaybackControls(
-    playbackStatus: String,
-    playbackController: PlaybackController,
-    controllerConnected: Boolean,
-    snapshot: PlaybackUiState,
-    speedMenuExpanded: Boolean,
-    onSpeedMenuExpanded: (Boolean) -> Unit
-) {
-    val duration = snapshot.durationMs
-    val remaining = PlaybackStateRules.remainingDurationMs(duration, snapshot.currentPositionMs)
-    val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-    val hasMedia = snapshot.mediaId != null
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("播放状态", style = MaterialTheme.typography.titleMedium)
-            Text(playbackStatus.ifBlank { when {
-                !hasMedia -> "当前没有播放内容"
-                snapshot.isPlaying -> "正在播放"
-                snapshot.playbackState == Player.STATE_ENDED -> "播放完成"
-                snapshot.playbackState == Player.STATE_BUFFERING -> "正在加载音频"
-                else -> "已暂停"
-            } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            var sliderValue by remember(snapshot.mediaId) { mutableFloatStateOf(progress) }
-            var isDragging by remember(snapshot.mediaId) { mutableStateOf(false) }
-            LaunchedEffect(progress, isDragging) {
-                if (!isDragging) sliderValue = progress
-            }
-            Slider(
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-                thumb = {
-                    Box(
-                        Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-                    )
-                },
-                track = { sliderState ->
-                    val fraction = ((sliderState.value - sliderState.valueRange.start) /
-                        (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
-                    Box(
-                        Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Box(
-                            Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                    }
-                },
-                value = sliderValue,
-                onValueChange = { fraction ->
-                    sliderValue = fraction
-                    isDragging = true
-                },
-                onValueChangeFinished = {
-                    if (duration != null && duration > 0L) {
-                        playbackController.seekTo((sliderValue * duration).toLong())
-                    }
-                    isDragging = false
-                },
-                enabled = controllerConnected && duration != null && duration > 0L,
-                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = MaterialTheme.colorScheme.primaryContainer)
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
-                Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToPrevious() }) { Text("上一段") }
-                Button(enabled = controllerConnected && hasMedia, onClick = {
-                    if (snapshot.isPlaying) playbackController.pause() else {
-                        if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
-                        playbackController.play()
-                    }
-                }) { Text(if (snapshot.isPlaying) "暂停" else "继续") }
-                OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToNext() }) { Text("下一段") }
-                Box {
-                    OutlinedButton(enabled = controllerConnected, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.1f".format(snapshot.speed)}倍") }
-                    DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { onSpeedMenuExpanded(false) }) {
-                        PlaybackStateRules.supportedSpeeds.forEach { speed ->
-                            DropdownMenuItem(text = { Text("${"%.1f".format(speed)}倍") }, onClick = {
-                                playbackController.setPlaybackSpeed(speed)
-                                onSpeedMenuExpanded(false)
-                            })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun SmallPlaybackStatusIcon(isPlaying: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(32.dp).clip(CircleShape).background(OrbitColors.navy800).clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        if (isPlaying) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                listOf(7, 13, 10, 6).forEach { h ->
-                    Box(Modifier.width(3.dp).height(h.dp).clip(CircleShape).background(Color.White))
-                }
-            }
-        } else {
-            Icon(Icons.Filled.Pause, contentDescription = "已暂停", tint = Color.White, modifier = Modifier.size(18.dp))
-        }
     }
 }
 
