@@ -22,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -45,7 +46,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
@@ -649,10 +655,13 @@ private fun OrbitVoiceApp() {
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
-                                Column(
+                                Row(
                                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
+                                    StatusIcon(kind = libraryStatusKind(item, playbackSnapshot), size = 40.dp)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall)
                                     Text("分段：${item.completedSegments}/${item.totalSegments} · ${statusLabel(item.status)}")
@@ -663,6 +672,7 @@ private fun OrbitVoiceApp() {
                                             enabled = !busy && mediaController != null,
                                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                                         ) { Text("删除") }
+                                    }
                                     }
                                 }
                             }
@@ -782,7 +792,10 @@ private fun OrbitVoiceApp() {
                                         Modifier.fillMaxWidth().padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = if (isCurrentSegment) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            StatusIcon(kind = segmentStatusKind(segment.status, isCurrentSegment, playbackSnapshot.isPlaying), size = 32.dp)
+                                            Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = if (isCurrentSegment) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        }
                                         Text(
                                             when (segment.status) {
                                                 AudioSegmentStatus.PENDING -> "等待生成"
@@ -1144,14 +1157,89 @@ private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, 
     }
 }
 
+
+private enum class StatusIconKind { PLAYING, PAUSED, GENERATING, FAILED, DONE }
+
+private fun libraryStatusKind(item: AudioItemEntity, snapshot: PlaybackUiState): StatusIconKind {
+    val playingId = PlaybackStateRules.articleIdFromMediaId(snapshot.mediaId)
+    if (item.id == playingId) return if (snapshot.isPlaying) StatusIconKind.PLAYING else StatusIconKind.PAUSED
+    return when (item.status) {
+        AudioItemStatus.GENERATING -> StatusIconKind.GENERATING
+        AudioItemStatus.COMPLETED -> StatusIconKind.DONE
+        AudioItemStatus.FAILED, AudioItemStatus.PARTIAL -> StatusIconKind.FAILED
+        AudioItemStatus.INTERRUPTED -> StatusIconKind.PAUSED
+        else -> StatusIconKind.DONE
+    }
+}
+
+private fun segmentStatusKind(status: String, isCurrent: Boolean, isPlaying: Boolean): StatusIconKind {
+    if (isCurrent) return if (isPlaying) StatusIconKind.PLAYING else StatusIconKind.PAUSED
+    return when (status) {
+        AudioSegmentStatus.COMPLETED -> StatusIconKind.DONE
+        AudioSegmentStatus.FAILED, AudioSegmentStatus.MISSING -> StatusIconKind.FAILED
+        else -> StatusIconKind.GENERATING
+    }
+}
+
+@Composable
+private fun StatusIcon(kind: StatusIconKind, size: androidx.compose.ui.unit.Dp) {
+    val base = if (kind == StatusIconKind.FAILED) Color(0xFFB3261E) else Color(0xFF1D3560)
+    Box(Modifier.size(size).clip(CircleShape).background(base)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val white = Color.White
+            when (kind) {
+                StatusIconKind.PLAYING -> {
+                    val heights = listOf(0.34f, 0.56f, 0.44f, 0.30f)
+                    val barW = w * 0.09f
+                    val gap = w * 0.07f
+                    val total = barW * 4 + gap * 3
+                    var x = (w - total) / 2f
+                    heights.forEach { fraction ->
+                        val barH = h * fraction
+                        drawRoundRect(white, topLeft = Offset(x, (h - barH) / 2f), size = Size(barW, barH), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+                        x += barW + gap
+                    }
+                }
+                StatusIconKind.PAUSED -> {
+                    val barW = w * 0.11f
+                    val barH = h * 0.42f
+                    val gap = w * 0.12f
+                    val x = (w - barW * 2 - gap) / 2f
+                    drawRoundRect(white, topLeft = Offset(x, (h - barH) / 2f), size = Size(barW, barH), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+                    drawRoundRect(white, topLeft = Offset(x + barW + gap, (h - barH) / 2f), size = Size(barW, barH), cornerRadius = CornerRadius(barW / 2f, barW / 2f))
+                }
+                StatusIconKind.GENERATING -> {
+                    drawCircle(white, radius = w * 0.26f, center = center, style = Stroke(width = w * 0.07f))
+                    drawCircle(white, radius = w * 0.07f, center = center)
+                }
+                StatusIconKind.FAILED -> {
+                    val inset = w * 0.34f
+                    val stroke = w * 0.08f
+                    drawLine(white, Offset(inset, inset), Offset(w - inset, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(white, Offset(w - inset, inset), Offset(inset, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+                StatusIconKind.DONE -> {
+                    val stroke = w * 0.08f
+                    drawLine(white, Offset(w * 0.30f, h * 0.53f), Offset(w * 0.45f, h * 0.68f), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(white, Offset(w * 0.45f, h * 0.68f), Offset(w * 0.72f, h * 0.34f), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Row(
             Modifier.fillMaxWidth().background(OrbitGradients.selected).heightIn(min = 56.dp).clickable { onOpen() }
                 .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            StatusIcon(kind = if (isPlaying) StatusIconKind.PLAYING else StatusIconKind.PAUSED, size = 40.dp)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
