@@ -165,7 +165,6 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotification.Provider.Builder(this)
                 .setChannelId("orbit_playback")
-                .setChannelName("播放")
                 .setNotificationId(1001)
                 .build()
                 .apply { setSmallIcon(R.drawable.ic_notification) }
