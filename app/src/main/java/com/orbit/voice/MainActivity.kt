@@ -899,11 +899,11 @@ private fun OrbitVoiceApp() {
                         Button(enabled = !busy, onClick = {
                             val normalizedUrl = runCatching { WorkerApiClient.normalizeBase(serverUrl) }.getOrElse {
                                 status = "服务器地址无效：必须使用 HTTPS 地址"
-                                return@GradientPrimaryButton
+                                return@Button
                             }
                             if (password.isEmpty()) {
                                 status = "请输入工具访问密码"
-                                return@GradientPrimaryButton
+                                return@Button
                             }
                             scope.launch {
                                 status = "正在验证服务端…"
