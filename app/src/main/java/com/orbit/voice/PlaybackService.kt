@@ -52,7 +52,6 @@ internal class PlaybackCheckpointWriter {
  * Sole owner of ExoPlayer and MediaSession. UI controllers may disconnect without
  * stopping playback. Progress is checkpointed periodically and on state changes.
  */
-@UnstableApi
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var controllerAuthorization: ControllerAuthorizationManager
@@ -122,6 +121,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val repository = (application as OrbitVoiceApplication).audioRepository
