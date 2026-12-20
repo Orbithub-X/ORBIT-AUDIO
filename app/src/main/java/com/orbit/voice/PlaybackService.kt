@@ -162,7 +162,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(controllerAuthorization.callback)
             .setSessionActivity(sessionActivity)
             .build()
-        setMediaNotificationProvider(
+        setDefaultMediaNotificationProvider(
             DefaultMediaNotification.Provider.Builder(this)
                 .setChannelId("orbit_playback")
                 .setNotificationId(1001)
