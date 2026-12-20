@@ -373,7 +373,7 @@ private fun OrbitVoiceApp() {
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 Column {
-                    if (playbackSnapshot.mediaId != null) {
+                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL) {
                         val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
                         MiniPlayerBar(
                             title = audioItems.firstOrNull { it.id == playingArticleId }?.title ?: "正在播放",
@@ -623,7 +623,7 @@ private fun OrbitVoiceApp() {
                         GradientPrimaryButton(onClick = { screen = OrbitScreen.GENERATE }, text = "创建第一篇朗读")
                     } else {
                         audioItems.forEach { item ->
-                            Card(Modifier.fillMaxWidth()) {
+                            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(
                                     Modifier.fillMaxWidth().padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -751,13 +751,14 @@ private fun OrbitVoiceApp() {
                             Text("尚无成功保存的音频分段。")
                         } else {
                             selectedSegments.forEach { segment ->
-                                val segmentLabel = "第 ${segment.segmentIndex} 段"
-                                Card(Modifier.fillMaxWidth()) {
+                                val isCurrentSegment = playbackSnapshot.mediaId == PlaybackStateRules.mediaId(selectedItem.id, segment.segmentIndex)
+                                val segmentLabel = "第 ${segment.segmentIndex} 段" + if (isCurrentSegment) " · 正在播放" else ""
+                                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (isCurrentSegment) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)) {
                                     Column(
                                         Modifier.fillMaxWidth().padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(segmentLabel, style = MaterialTheme.typography.titleMedium)
+                                        Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = if (isCurrentSegment) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                                         Text(
                                             when (segment.status) {
                                                 AudioSegmentStatus.PENDING -> "等待生成"
@@ -1124,8 +1125,8 @@ private fun PlaybackControls(
     val remaining = PlaybackStateRules.remainingDurationMs(duration, snapshot.currentPositionMs)
     val progress = if (duration != null && duration > 0L) (snapshot.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val hasMedia = snapshot.mediaId != null
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("播放控制", style = MaterialTheme.typography.titleMedium)
             Text(when {
                 !hasMedia -> "当前没有播放内容"
@@ -1151,7 +1152,8 @@ private fun PlaybackControls(
                     }
                     isDragging = false
                 },
-                enabled = controllerConnected && duration != null && duration > 0L
+                enabled = controllerConnected && duration != null && duration > 0L,
+                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = MaterialTheme.colorScheme.primaryContainer)
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall)
@@ -1167,10 +1169,10 @@ private fun PlaybackControls(
                 }) { Text(if (snapshot.isPlaying) "暂停" else "继续") }
                 OutlinedButton(enabled = controllerConnected && hasMedia, onClick = { playbackController.seekToNext() }) { Text("下一段") }
                 Box {
-                    OutlinedButton(enabled = controllerConnected, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.2f".format(snapshot.speed)}x") }
+                    OutlinedButton(enabled = controllerConnected, onClick = { onSpeedMenuExpanded(true) }) { Text("速度 ${"%.1f".format(snapshot.speed)}倍") }
                     DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { onSpeedMenuExpanded(false) }) {
                         PlaybackStateRules.supportedSpeeds.forEach { speed ->
-                            DropdownMenuItem(text = { Text("${"%.2f".format(speed)}x") }, onClick = {
+                            DropdownMenuItem(text = { Text("${"%.1f".format(speed)}倍") }, onClick = {
                                 playbackController.setPlaybackSpeed(speed)
                                 onSpeedMenuExpanded(false)
                             })
