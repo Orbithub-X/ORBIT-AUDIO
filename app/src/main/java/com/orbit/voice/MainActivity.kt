@@ -126,6 +126,8 @@ private fun OrbitVoiceApp() {
     val playbackSnapshot by playbackController.playbackState.collectAsState()
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
+    var editSegment by remember { mutableStateOf<AudioSegmentEntity?>(null) }
+    var editSegmentText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var transferBusy by remember { mutableStateOf(false) }
     val dataTransferManager = remember(context) { DataTransferManager(context) }
@@ -831,6 +833,9 @@ private fun OrbitVoiceApp() {
                                                     )
                                                 }
                                             }
+                                            if (segment.status != AudioSegmentStatus.COMPLETED) {
+                                                TextButton(enabled = !busy, onClick = { editSegment = segment; editSegmentText = segment.segmentText }) { Text("改字") }
+                                            }
                                             OutlinedButton(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
                                                 onClick = {
@@ -1022,6 +1027,32 @@ private fun OrbitVoiceApp() {
         }
     }
 
+    if (editSegment != null) {
+        val target = editSegment!!
+        AlertDialog(
+            onDismissRequest = { editSegment = null },
+            title = { Text("修改第 ${target.segmentIndex} 段文字") },
+            text = {
+                OutlinedTextField(value = editSegmentText, onValueChange = { editSegmentText = it }, modifier = Modifier.fillMaxWidth().height(180.dp), label = { Text("分段文字") })
+            },
+            confirmButton = {
+                TextButton(enabled = editSegmentText.isNotBlank() && !busy, onClick = {
+                    val newText = editSegmentText.trim()
+                    editSegment = null
+                    if (!authenticated) { status = "已保存修改，请先在设置页验证后再重试"; scope.launch { withContext(Dispatchers.IO) { audioRepository.updateSegmentText(target.audioItemId, target.segmentIndex, newText) } }; return@TextButton }
+                    operationController.updateContentId(target.audioItemId)
+                    operationController.updateStatus("正在重试第 ${target.segmentIndex} 段…")
+                    operationController.startGeneration(scope) {
+                        withContext(Dispatchers.IO) { audioRepository.updateSegmentText(target.audioItemId, target.segmentIndex, newText) }
+                        val succeeded = generateSegmentWithRetry(target.audioItemId, target.segmentIndex, newText)
+                        withContext(Dispatchers.IO) { audioRepository.completeGeneration(target.audioItemId) }
+                        operationController.updateStatus(if (succeeded) "第 ${target.segmentIndex} 段重试成功" else "第 ${target.segmentIndex} 段重试仍失败，可再改字重试")
+                    }
+                }) { Text("保存并重试本段") }
+            },
+            dismissButton = { TextButton(onClick = { editSegment = null }) { Text("取消") } }
+        )
+    }
     if (deleteTarget != null) {
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
