@@ -100,7 +100,7 @@ class AudioRepository(
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
             segmentText = existing?.segmentText.orEmpty(),
             segmentTitle = existing?.segmentTitle?.ifBlank {
-                SegmentTitles.localTitle(existing.segmentText, segmentIndex)
+                SegmentTitles.localTitle(existing?.segmentText.orEmpty(), segmentIndex)
             } ?: SegmentTitles.localTitle("", segmentIndex),
             segmentSummary = existing?.segmentSummary.orEmpty(),
             segmentTitleSource = existing?.segmentTitleSource ?: SegmentTitleSource.LOCAL,
@@ -262,7 +262,7 @@ class AudioRepository(
                         createdAt = current?.createdAt ?: expectedFile.lastModified(),
                         segmentText = current?.segmentText.orEmpty(),
                         segmentTitle = current?.segmentTitle?.ifBlank {
-                            SegmentTitles.localTitle(current.segmentText, index)
+                            SegmentTitles.localTitle(current?.segmentText.orEmpty(), index)
                         } ?: SegmentTitles.localTitle("", index),
                         segmentSummary = current?.segmentSummary.orEmpty(),
                         segmentTitleSource = current?.segmentTitleSource ?: SegmentTitleSource.LOCAL,
