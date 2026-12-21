@@ -33,12 +33,12 @@ object OrbitColors {
     val blue500 = Color(0xFF3E7CB1)
     val violetEnd = Color(0xFF6A7FC4)
     val paper = Color(0xFFFAF8F3)
-    val selectedContainer = Color(0xFFE3ECF5)
+    val selectedContainerLight = Color(0xFFE3ECF5)
 }
 
 object OrbitGradients {
     val brand = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF6A7FC4)))
-    val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF93A5D9)))
+    val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF356A9E)))
     val selected = Brush.horizontalGradient(listOf(Color(0xFFEDF3F9), Color(0xFFE3ECF5), Color(0xFFE8EBF6)))
     val selectedDark = Brush.horizontalGradient(listOf(Color(0xFF1D3560), Color(0xFF243A5E), Color(0xFF2C3E66)))
     val player = Brush.verticalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F)))
@@ -47,11 +47,11 @@ object OrbitGradients {
 private val LightColors = lightColorScheme(
     primary = OrbitColors.navy800,
     onPrimary = Color.White,
-    primaryContainer = OrbitColors.selectedContainer,
+    primaryContainer = OrbitColors.selectedContainerLight,
     onPrimaryContainer = OrbitColors.navy900,
     secondary = OrbitColors.blue600,
     onSecondary = Color.White,
-    secondaryContainer = OrbitColors.selectedContainer,
+    secondaryContainer = OrbitColors.selectedContainerLight,
     onSecondaryContainer = OrbitColors.navy900,
     tertiary = OrbitColors.blue500,
     onTertiary = Color.White,
@@ -72,6 +72,8 @@ private val LightColors = lightColorScheme(
     outlineVariant = Color(0xFFE7E2D8),
     error = Color(0xFFB3261E),
     onError = Color.White,
+    surfaceTint = Color.Transparent,
+    scrim = Color(0xFF1B2432),
     errorContainer = Color(0xFFF6E3E0),
     onErrorContainer = Color(0xFF7A1F1A)
 )
@@ -97,11 +99,13 @@ private val DarkColors = darkColorScheme(
     surfaceContainerLowest = Color(0xFF10151F),
     surfaceContainerLow = Color(0xFF171E2B),
     surfaceContainer = Color(0xFF1B2638),
-    surfaceContainerHigh = Color(0xFF243A5E),
+    surfaceContainerHigh = Color(0xFF1F2C42),
     surfaceContainerHighest = Color(0xFF2C3E66),
     onSurfaceVariant = Color(0xFFB8C4D4),
-    outline = Color(0xFF526B8F),
-    outlineVariant = Color(0xFF354A66),
+    outline = Color(0xFF5E7CA3),
+    outlineVariant = Color(0xFF3D5578),
+    surfaceTint = Color.Transparent,
+    scrim = Color(0xFF05080E),
     error = Color(0xFFFFB4AB),
     errorContainer = Color(0xFF5C1A16),
     onErrorContainer = Color(0xFFFFDAD6),
@@ -180,3 +184,7 @@ val LocalOrbitDarkTheme = compositionLocalOf { false }
 @Composable
 fun selectedGradient(): Brush =
     if (LocalOrbitDarkTheme.current) OrbitGradients.selectedDark else OrbitGradients.selected
+
+@Composable
+fun brandGradient(): Brush =
+    if (LocalOrbitDarkTheme.current) OrbitGradients.brandDark else OrbitGradients.brand
