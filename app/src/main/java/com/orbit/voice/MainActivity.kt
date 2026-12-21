@@ -214,6 +214,8 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
     val mediaController by playbackController.mediaController.collectAsState()
     val playbackSnapshot by playbackController.playbackState.collectAsState()
+    val sleepTimerState by SleepTimer.state.collectAsState()
+    var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     var editSegment by remember { mutableStateOf<AudioSegmentEntity?>(null) }
@@ -578,7 +580,10 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     playbackController.play()
                                 }
                             },
-                            onOpen = { playerOpen = true }
+                            onOpen = { playerOpen = true },
+                            sleepTimerLabel = sleepTimerState.label(),
+                            sleepTimerActive = sleepTimerState.isActive,
+                            onSleepTimer = { sleepTimerDialogOpen = true }
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1469,12 +1474,26 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         playbackController = playbackController,
                         controllerConnected = mediaController != null,
                         snapshot = playbackSnapshot,
+                        sleepTimerLabel = sleepTimerState.label(),
+                        sleepTimerActive = sleepTimerState.isActive,
+                        onSleepTimer = { sleepTimerDialogOpen = true },
                         onBack = { playerOpen = false }
                     )
                 }
             }
         }
         }
+    }
+
+    if (sleepTimerDialogOpen) {
+        SleepTimerDialog(
+            state = sleepTimerState,
+            segmentRemainingMs = PlaybackStateRules.remainingDurationMs(
+                playbackSnapshot.durationMs,
+                playbackSnapshot.currentPositionMs
+            ) ?: 0L,
+            onDismiss = { sleepTimerDialogOpen = false }
+        )
     }
 
     if (editTitleSegment != null) {
@@ -1676,7 +1695,15 @@ private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, 
 }
 
 @Composable
-private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+private fun MiniPlayerBar(
+    title: String,
+    isPlaying: Boolean,
+    onToggle: () -> Unit,
+    onOpen: () -> Unit,
+    sleepTimerLabel: String = "睡眠定时",
+    sleepTimerActive: Boolean = false,
+    onSleepTimer: () -> Unit = {}
+) {
     Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1691,6 +1718,13 @@ private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Uni
                     if (isPlaying) "正在播放" else "已暂停",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                )
+            }
+            TextButton(onClick = onSleepTimer) {
+                Text(
+                    if (sleepTimerActive) sleepTimerLabel else "定时",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
             IconButton(onClick = onToggle, modifier = Modifier.size(OrbitSpacing.minTouchTarget)) {
@@ -1814,6 +1848,9 @@ private fun FullPlayerPage(
     playbackController: PlaybackController,
     controllerConnected: Boolean,
     snapshot: PlaybackUiState,
+    sleepTimerLabel: String = "睡眠定时",
+    sleepTimerActive: Boolean = false,
+    onSleepTimer: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val duration = snapshot.durationMs
@@ -1896,9 +1933,66 @@ private fun FullPlayerPage(
                     ) { Text("${"%.1f".format(speed)}倍", color = (if (selected) OrbitColors.navy800 else Color.White).copy(alpha = if (controllerConnected) 1f else 0.5f), style = MaterialTheme.typography.bodyMedium) }
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Box(
+                    Modifier.clip(MaterialTheme.shapes.extraLarge)
+                        .background(Color.White.copy(alpha = if (sleepTimerActive) 1f else 0.18f))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), MaterialTheme.shapes.extraLarge)
+                        .clickable { onSleepTimer() }
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        sleepTimerLabel,
+                        color = if (sleepTimerActive) OrbitColors.navy800 else Color.White,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+private fun SleepTimerDialog(
+    state: SleepTimerUiState,
+    segmentRemainingMs: Long,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = { Text("睡眠定时") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (state.isActive) "当前：${state.label()}。暂停播放时不倒计时。" else "到时自动暂停。暂停播放时不倒计时。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                SleepTimer.optionsMinutes.forEach { minutes ->
+                    TextButton(onClick = { SleepTimer.setMinutes(minutes); onDismiss() }) {
+                        Text("$minutes 分钟后停止")
+                    }
+                }
+                TextButton(onClick = { SleepTimer.setSegmentEnd(); onDismiss() }) {
+                    Text("本段结束停止")
+                }
+                if (state.isActive) {
+                    TextButton(onClick = { SleepTimer.extend(segmentRemainingMs); onDismiss() }) {
+                        Text("延长 10 分钟")
+                    }
+                    TextButton(onClick = { SleepTimer.cancel(); onDismiss() }) {
+                        Text("取消定时")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
 }
 
 private fun formatDuration(durationMs: Long): String {
