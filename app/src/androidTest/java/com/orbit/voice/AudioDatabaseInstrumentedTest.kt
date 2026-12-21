@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -307,6 +308,33 @@ class AudioDatabaseInstrumentedTest {
             assertEquals(SegmentTitleSource.LOCAL, segment.segmentTitleSource)
             assertEquals(false, segment.titleManuallyEdited)
             assertEquals(5, db.openHelper.readableDatabase.version)
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun searchMatchesTitleSegmentFieldsAndBodyWithoutDuplicates() = runBlocking {
+        val name = "audio-search-test.db"
+        context.deleteDatabase(name)
+        val db = AudioDatabase.newDatabase(context, name)
+        try {
+            val dao = db.audioDao()
+            val first = AudioItemEntity("search-1", "雪山来信", 1L, 2L, AudioItemStatus.COMPLETED, 2, 2)
+            val second = AudioItemEntity("search-2", "海边日记", 1L, 3L, AudioItemStatus.COMPLETED, 1, 1)
+            dao.insertItem(first); dao.insertItem(second)
+            dao.insertSegment(segment(first.id, 1).copy(segmentTitle = "出发", segmentSummary = "整理行囊", segmentText = "清晨的雪山很安静"))
+            dao.insertSegment(segment(first.id, 2).copy(segmentTitle = "雪山之巅", segmentSummary = "登顶", segmentText = "风很大"))
+            dao.insertSegment(segment(second.id, 1).copy(segmentTitle = "潮汐", segmentSummary = "看海", segmentText = "浪花拍岸"))
+
+            suspend fun ids(keyword: String) =
+                dao.observeSearchItems(LibrarySearchRules.likePattern(keyword)!!).first().map { it.id }
+
+            assertEquals(listOf(first.id), ids("雪山"))
+            assertEquals(listOf(first.id), ids("整理行囊"))
+            assertEquals(listOf(second.id), ids("浪花"))
+            assertTrue(ids("不存在").isEmpty())
         } finally {
             db.close()
             context.deleteDatabase(name)
