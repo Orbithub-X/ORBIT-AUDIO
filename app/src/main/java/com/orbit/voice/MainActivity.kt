@@ -143,6 +143,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
     var pendingSharedText by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf("正在读取本地配置…") }
     LaunchedEffect(sharedImportRequest?.first) {
         val shared = sharedImportRequest?.second ?: return@LaunchedEffect
         screen = OrbitScreen.GENERATE
@@ -155,7 +156,6 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
     var targetMinutes by remember { mutableStateOf(5) }
     var showAdvancedGeneration by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("正在读取本地配置…") }
     var playbackStatus by remember { mutableStateOf("") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
