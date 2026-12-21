@@ -60,6 +60,7 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val checkpointWriter = PlaybackCheckpointWriter()
     private var checkpointJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private val progressListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -67,6 +68,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            if (SleepTimer.onSegmentTransition(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)) {
+                player?.pause()
+            }
             checkpointProgress()
         }
 
@@ -98,6 +102,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) SleepTimer.onPlaybackEnded()
             checkpointProgress()
         }
 
@@ -171,6 +176,19 @@ class PlaybackService : MediaSessionService() {
                 .build().apply { setSmallIcon(R.drawable.ic_notification) }
         )
 
+        sleepTimerJob = serviceScope.launch {
+            var lastTickMs = System.currentTimeMillis()
+            while (isActive) {
+                delay(1_000L)
+                val nowMs = System.currentTimeMillis()
+                val elapsedMs = nowMs - lastTickMs
+                lastTickMs = nowMs
+                if (SleepTimer.tick(elapsedMs, player?.isPlaying == true)) {
+                    player?.pause()
+                    checkpointProgress()
+                }
+            }
+        }
         checkpointJob = serviceScope.launch {
             while (isActive) {
                 delay(7_500L)
@@ -252,6 +270,9 @@ class PlaybackService : MediaSessionService() {
         val finalCheckpoint = if (::progressStore.isInitialized) captureProgress() else null
         checkpointJob?.cancel()
         checkpointJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        SleepTimer.cancel()
         serviceScope.cancel()
         if (finalCheckpoint != null) {
             try {
