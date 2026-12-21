@@ -1,6 +1,8 @@
 package com.orbit.voice
 
 object ShareImport {
+    fun isSupportedTextType(type: String?): Boolean = type?.startsWith("text/") == true
+
     fun mergeSharedText(subject: String?, text: String?): String? {
         val title = subject?.trim().orEmpty()
         val body = text?.trim().orEmpty()

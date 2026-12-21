@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun handleSharedIntent(intent: android.content.Intent?) {
         if (intent?.action != android.content.Intent.ACTION_SEND) return
-        if (intent.type?.startsWith("text/plain") != true) return
+        if (!ShareImport.isSupportedTextType(intent.type)) return
         val merged = ShareImport.mergeSharedText(
             intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT),
             intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()
