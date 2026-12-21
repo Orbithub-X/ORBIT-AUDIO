@@ -20,6 +20,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -149,6 +150,8 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
     var pendingSharedText by remember { mutableStateOf<String?>(null) }
+    var pendingImportedText by remember { mutableStateOf<String?>(null) }
+    var fileImportBusy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("正在读取本地配置…") }
     LaunchedEffect(sharedImportRequest?.first) {
         val shared = sharedImportRequest?.second ?: return@LaunchedEffect
@@ -262,6 +265,38 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 status = "导入失败，现有数据未被修改：${error.message ?: "未知错误"}"
             } finally {
                 transferBusy = false
+            }
+        }
+    }
+    val fileImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        fileImportBusy = true
+        status = "正在读取文件…"
+        scope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    var name: String? = null
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) name = cursor.getString(0)
+                    }
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("无法打开所选文件")
+                    val bytes = input.use { it.readBytes() }
+                    FileImport.parse(name, bytes)
+                }
+                screen = OrbitScreen.GENERATE
+                if (article.isBlank()) {
+                    article = imported.text
+                    status = "已导入「${imported.title}」，确认后点开始生成"
+                } else if (article.trim() != imported.text.trim()) {
+                    pendingImportedText = imported.text
+                }
+            } catch (error: Exception) {
+                status = "导入失败：${error.message ?: "无法读取这个文件"}"
+            } finally {
+                fileImportBusy = false
             }
         }
     }
@@ -615,6 +650,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         }
                     }
+                    OutlinedButton(
+                        onClick = { fileImportLauncher.launch(arrayOf("*/*")) },
+                        enabled = !fileImportBusy && !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (fileImportBusy) "正在读取文件…" else "导入 txt / md 文件") }
                     OutlinedTextField(
                         value = article,
                         onValueChange = { article = it },
@@ -1414,6 +1454,30 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         pendingSharedText = null
                         screen = OrbitScreen.GENERATE
                         status = "已替换为分享内容，确认后点开始生成"
+                    }) { Text("替换") }
+                }
+            }
+        )
+    }
+    pendingImportedText?.let { imported ->
+        AlertDialog(
+            onDismissRequest = { pendingImportedText = null },
+            title = { Text("导入文件") },
+            text = { Text("朗读页已有输入。替换会清掉当前输入，追加会把文件内容接在后面。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    article = ShareImport.appendSharedText(article, imported)
+                    pendingImportedText = null
+                    status = "已追加文件内容，确认后点开始生成"
+                }) { Text("追加") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingImportedText = null }) { Text("取消") }
+                    TextButton(onClick = {
+                        article = imported
+                        pendingImportedText = null
+                        status = "已替换为文件内容，确认后点开始生成"
                     }) { Text("替换") }
                 }
             }
