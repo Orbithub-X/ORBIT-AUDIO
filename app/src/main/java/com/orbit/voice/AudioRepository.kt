@@ -20,6 +20,11 @@ class AudioRepository(
 
     fun observeItems(): Flow<List<AudioItemEntity>> = dao.observeItems()
 
+    fun observeSearchItems(query: String): Flow<List<AudioItemEntity>> {
+        val pattern = LibrarySearchRules.likePattern(query) ?: return dao.observeItems()
+        return dao.observeSearchItems(pattern)
+    }
+
     fun observeSegments(audioItemId: String): Flow<List<AudioSegmentEntity>> =
         dao.observeSegments(audioItemId)
 

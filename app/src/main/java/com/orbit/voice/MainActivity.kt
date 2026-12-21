@@ -59,6 +59,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -128,6 +130,20 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     val credentialStore = remember(context) { SecureCredentialStore(context) }
     val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
+    var librarySearchQuery by remember { mutableStateOf("") }
+    var debouncedLibrarySearch by remember { mutableStateOf("") }
+    LaunchedEffect(librarySearchQuery) {
+        val normalized = LibrarySearchRules.normalize(librarySearchQuery)
+        if (normalized.isEmpty()) {
+            debouncedLibrarySearch = ""
+        } else {
+            delay(250)
+            debouncedLibrarySearch = normalized
+        }
+    }
+    val libraryItems by produceState(initialValue = audioItems, debouncedLibrarySearch) {
+        audioRepository.observeSearchItems(debouncedLibrarySearch).collect { value = it }
+    }
 
     var themeMode by remember { mutableStateOf(ThemeMode.fromStored(prefs.getString("theme_mode", null))) }
     var defaultPlaybackSpeed by remember {
@@ -883,6 +899,31 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 }
 
                 OrbitScreen.LIBRARY -> {
+                    if (audioItems.isNotEmpty() || librarySearchQuery.isNotBlank()) {
+                        OutlinedTextField(
+                            value = librarySearchQuery,
+                            onValueChange = { librarySearchQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            placeholder = { Text("搜索标题、分段或正文") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "搜索音频库") },
+                            trailingIcon = {
+                                if (librarySearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { librarySearchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+                                    }
+                                }
+                            },
+                            shape = MaterialTheme.shapes.large
+                        )
+                        if (debouncedLibrarySearch.isNotEmpty()) {
+                            Text(
+                                "找到 ${libraryItems.size} 篇",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     val continueModel = continueProgress?.let { saved ->
                         ContinueListeningRules.build(
                             item = audioItems.firstOrNull { it.id == saved.article.id },
@@ -919,8 +960,15 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                     if (audioItems.isEmpty()) {
                         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(16.dp)) { Text("这里还没有音频。在朗读页粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         GradientPrimaryButton(onClick = { screen = OrbitScreen.GENERATE }, text = "创建第一篇朗读")
+                    } else if (libraryItems.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(LibrarySearchRules.emptyText(debouncedLibrarySearch), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { librarySearchQuery = "" }) { Text("清空搜索，看全部") }
+                            }
+                        }
                     } else {
-                        audioItems.forEach { item ->
+                        libraryItems.forEach { item ->
                             Card(
                                 onClick = {
                                     selectedItemId = item.id
