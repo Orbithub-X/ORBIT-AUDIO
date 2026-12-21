@@ -8,6 +8,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -69,11 +71,13 @@ private val LightColors = lightColorScheme(
     outline = Color(0xFFCFC8BB),
     outlineVariant = Color(0xFFE7E2D8),
     error = Color(0xFFB3261E),
-    onError = Color.White
+    onError = Color.White,
+    errorContainer = Color(0xFFF6E3E0),
+    onErrorContainer = Color(0xFF7A1F1A)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA8D0F0),
+    primary = Color(0xFF7FB3DC),
     onPrimary = Color(0xFF102A3C),
     primaryContainer = Color(0xFF243A5E),
     onPrimaryContainer = Color(0xFFDCEBF5),
@@ -161,14 +165,18 @@ fun OrbitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = OrbitTypography,
-        shapes = OrbitShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalOrbitDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            typography = OrbitTypography,
+            shapes = OrbitShapes,
+            content = content
+        )
+    }
 }
+
+val LocalOrbitDarkTheme = compositionLocalOf { false }
 
 @Composable
 fun selectedGradient(): Brush =
-    if (isSystemInDarkTheme()) OrbitGradients.selectedDark else OrbitGradients.selected
+    if (LocalOrbitDarkTheme.current) OrbitGradients.selectedDark else OrbitGradients.selected
