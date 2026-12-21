@@ -1,6 +1,26 @@
 # Orbit Audio
 
-独立 Android 中文 AI 朗读工具：粘贴文章、自动分段、调用 Fish Audio 生成 MP3、逐段播放并保存到手机。
+独立 Android 中文 AI 朗读工具：把自己的长文章可靠变成属于自己的本地音频。粘贴或从其他 App 分享文章，自动分段，调用 Fish Audio 生成 MP3，逐段播放并保存在手机本地。
+
+## 功能
+
+- 粘贴文章或通过系统分享导入文本，自动按自然边界智能分段。
+- 逐段生成 MP3 并立即保存。失败段可单独重试或改字重试，已成功分段不丢失。
+- 生成任务支持暂停、继续和取消。连续失败时自动暂停，恢复后只补剩余分段。
+- 本地音频库、完整播放页、后台播放、媒体通知、耳机控制和播放进度恢复。
+- 分段智能标题与一句话摘要。本地标题即时可用，云端标题可由用户开关控制。
+- 单段 MP3 导出，以及不含 Worker 地址和访问密码的 ZIP 数据包导出与导入。
+- 深色模式与浅色模式。
+
+## 下载
+
+正式版本见 [GitHub Releases](https://github.com/Orbithub-X/ORBIT-AUDIO/releases)。当前正式版为 [v0.4.1](https://github.com/Orbithub-X/ORBIT-AUDIO/releases/tag/v0.4.1)。
+
+Release 说明中提供固定签名 APK 的下载入口。覆盖升级前请保留旧版数据，不要先卸载。卸载 App 会删除本地文章和音频，重要内容请先导出数据包或 MP3 并确认可播放。
+
+## 截图
+
+截图待补充。后续只使用不含私人文章、账号信息和敏感内容的真机截图。
 
 > 当前版本 0.4.1。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
 
@@ -81,7 +101,7 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 
 - `POST /api/auth`：JSON `{"password":"..."}`，验证工具访问密码。
 - `POST /api/tts`：请求头 `x-app-access-password`，JSON `{"text":"..." }`，返回 `audio/mpeg`。
-- 单段文本上限 4000 字符；客户端默认按约 1200 字符分段。
+- 单段文本上限 4000 字符；客户端按目标播放时长和语言等效长度组织分段与内部请求。
 
 模型：`fish-audio/s3-pro:free`。上游接口：`POST https://openrouter.ai/api/v1/audio/speech`，请求格式为 `{"model":"fish-audio/s3-pro:free","input":"...","response_format":"mp3"}`。
 
@@ -96,3 +116,26 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 ## 数据导出和迁移
 
 在「音频库」页面可以导出全部文章、分段状态、播放进度和 MP3 为 ZIP 数据包，也可以导入数据包。数据包不包含 Worker 地址和访问密码，导入不会覆盖现有文章。旧 Debug 版迁移到 Release 版的完整步骤见 [docs/DATA_MIGRATION.md](docs/DATA_MIGRATION.md)。
+
+
+## 贡献
+
+欢迎通过 Issue 报告问题或提出改进建议。提交前请先说明使用场景、预期结果和实际结果。涉及新依赖、数据结构、权限扩大或删除功能的改动，请先在 Issue 中讨论确认。
+
+开发遵循一个 Issue、一个独立分支、一个 Pull Request。不要直接修改 `main`，不要提交签名密钥、Worker 密钥、访问密码或私人文章内容。影响 Release 包的改动需要构建固定签名 APK 并完成真机回归，检查全绿不等于真机验收通过。
+
+## 真机验收
+
+影响安装包的 Pull Request 应写明验收包对应的提交、构建链接、过期时间和变化。建议至少验证：
+
+1. 覆盖安装后旧文章、音频和播放进度保留。
+2. 粘贴或分享导入文章后可生成，失败时已成功分段仍可播放。
+3. 后台播放、锁屏、媒体通知和耳机上下段正常。
+4. 深色与浅色模式下主要页面文字清楚。
+5. 导出的数据包或 MP3 可以打开和播放。
+
+报告真机问题时，请附操作步骤、预期结果、实际结果、手机型号、Android 版本和 App 版本。不要附私人文章全文、密码或敏感截图。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。
