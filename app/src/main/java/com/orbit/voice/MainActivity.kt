@@ -34,6 +34,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -121,6 +122,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
 
+    var themeMode by remember { mutableStateOf(ThemeMode.fromStored(prefs.getString("theme_mode", null))) }
+    var defaultPlaybackSpeed by remember {
+        mutableStateOf(GeneralSettingsRules.normalizeDefaultSpeed(prefs.getFloat("default_playback_speed", 1.0f)))
+    }
+    var clipboardPromptEnabled by remember { mutableStateOf(prefs.getBoolean("clipboard_prompt_enabled", true)) }
     var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
     var playerOpen by remember { mutableStateOf(openPlayerRequest > 0) }
     var playerComposed by remember { mutableStateOf(openPlayerRequest > 0) }
@@ -164,7 +170,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         }
     }
     var clipboardCandidate by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(clipboardCheckRequest, screen) {
+    LaunchedEffect(clipboardCheckRequest, screen, clipboardPromptEnabled) {
+        if (!clipboardPromptEnabled) {
+            clipboardCandidate = null
+            return@LaunchedEffect
+        }
         if (screen != OrbitScreen.GENERATE || pendingSharedText != null) return@LaunchedEffect
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val raw = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
@@ -174,7 +184,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
             ClipboardPrompt.shouldPrompt(it, article, prefs.getString("clipboard_handled", null))
         }
     }
-    var targetMinutes by remember { mutableStateOf(5) }
+    var targetMinutes by remember { mutableStateOf(GeneralSettingsRules.normalizeTargetMinutes(prefs.getInt("target_minutes", 5))) }
     var showAdvancedGeneration by remember { mutableStateOf(false) }
     var playbackStatus by remember { mutableStateOf("") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
@@ -299,6 +309,9 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 fileImportBusy = false
             }
         }
+    }
+    LaunchedEffect(mediaController) {
+        if (mediaController != null) playbackController.setPlaybackSpeed(defaultPlaybackSpeed)
     }
     DisposableEffect(playbackController) {
         playbackController.connect()
@@ -528,7 +541,26 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         }
     }
 
-    OrbitTheme {
+    val storageSummary by produceState(initialValue = "正在计算…", screen, audioItems.size) {
+        if (screen != OrbitScreen.SETTINGS) return@produceState
+        value = withContext(Dispatchers.IO) {
+            val audioRoot = File(context.filesDir, "audio")
+            val files = if (audioRoot.isDirectory) {
+                audioRoot.walkTopDown().filter { it.isFile && it.name.endsWith(".mp3", ignoreCase = true) }.toList()
+            } else emptyList()
+            val bytes = files.sumOf { it.length() }
+            "${GeneralSettingsRules.formatBytes(bytes)} · ${files.size} 个音频文件"
+        }
+    }
+    val appVersion = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            "${info.versionName ?: "未知版本"}（$code）"
+        }.getOrDefault("未知版本")
+    }
+
+    OrbitTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -676,7 +708,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             listOf(3, 5, 8).forEach { minutes ->
                                 FilterChip(
                                     selected = targetMinutes == minutes,
-                                    onClick = { targetMinutes = minutes },
+                                    onClick = { targetMinutes = minutes; prefs.edit().putInt("target_minutes", minutes).apply() },
                                     label = { Text("约 $minutes 分钟") },
                                     colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface, labelColor = MaterialTheme.colorScheme.onSurfaceVariant, selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), disabledSelectedContainerColor = MaterialTheme.colorScheme.surfaceVariant),
                                     border = FilterChipDefaults.filterChipBorder(enabled = true, selected = targetMinutes == minutes, borderColor = MaterialTheme.colorScheme.outlineVariant, selectedBorderColor = MaterialTheme.colorScheme.primary, disabledBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), disabledSelectedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
@@ -1134,7 +1166,76 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 }
                 OrbitScreen.SETTINGS -> {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsGroupTitle("外观与播放")
+                    Text("主题", style = MaterialTheme.typography.bodyLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = themeMode == mode,
+                                onClick = {
+                                    themeMode = mode
+                                    prefs.edit().putString("theme_mode", mode.storedValue).apply()
+                                    status = "主题已切换为${mode.label}"
+                                },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    Text("默认播放速度", style = MaterialTheme.typography.bodyLarge)
+                    PlaybackStateRules.supportedSpeeds.chunked(3).forEach { speeds ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        speeds.forEach { speed ->
+                            FilterChip(
+                                selected = defaultPlaybackSpeed == speed,
+                                onClick = {
+                                    defaultPlaybackSpeed = speed
+                                    prefs.edit().putFloat("default_playback_speed", speed).apply()
+                                    if (mediaController != null) playbackController.setPlaybackSpeed(speed)
+                                    status = "默认播放速度已设为 ${"%.2f".format(speed).trimEnd('0').trimEnd('.')} 倍"
+                                },
+                                label = { Text("${"%.2f".format(speed).trimEnd('0').trimEnd('.')}倍") }
+                            )
+                        }
+                    }
+                    }
+                    Text("每段目标时长", style = MaterialTheme.typography.bodyLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GeneralSettingsRules.targetMinuteOptions.forEach { minutes ->
+                            FilterChip(
+                                selected = targetMinutes == minutes,
+                                onClick = {
+                                    targetMinutes = minutes
+                                    prefs.edit().putInt("target_minutes", minutes).apply()
+                                    status = "每段目标时长已设为约 $minutes 分钟"
+                                },
+                                label = { Text("约 $minutes 分钟") }
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("常用")
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("剪贴板长文本提示", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "复制长文章后打开朗读页时提示一键填入。关闭后不再读取剪贴板提示。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = clipboardPromptEnabled,
+                            onCheckedChange = { enabled ->
+                                clipboardPromptEnabled = enabled
+                                if (!enabled) clipboardCandidate = null
+                                prefs.edit().putBoolean("clipboard_prompt_enabled", enabled).apply()
+                                status = if (enabled) "已开启剪贴板长文本提示" else "已关闭剪贴板长文本提示"
+                            }
+                        )
+                    }
             if (NotificationPermissionRules.shouldRequest(Build.VERSION.SDK_INT, notificationPermissionGranted)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1155,6 +1256,13 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("数据")
+                    Row(Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("本地音频占用", style = MaterialTheme.typography.bodyLarge)
+                            Text("只统计保存在本机的 MP3 音频文件。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(storageSummary, style = MaterialTheme.typography.bodyMedium)
+                    }
                     Text(
                         "迁移数据：旧版导出 ZIP 数据包，再在新版导入。数据包不包含 Worker 地址和访问密码。导入不会覆盖现有文章。",
                         style = MaterialTheme.typography.bodySmall,
@@ -1278,6 +1386,15 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         }) { Text("验证并保存配置") }
                         Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp), color = if (authenticated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsGroupTitle("关于")
+                    Row(Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Orbit Audio", style = MaterialTheme.typography.bodyLarge)
+                            Text("把自己的长文章可靠变成属于自己的本地音频。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("版本 $appVersion", style = MaterialTheme.typography.bodyMedium)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("危险操作")
