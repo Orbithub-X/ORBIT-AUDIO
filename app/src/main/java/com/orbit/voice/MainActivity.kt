@@ -63,6 +63,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -1959,6 +1961,8 @@ private fun SleepTimerDialog(
     segmentRemainingMs: Long,
     onDismiss: () -> Unit
 ) {
+    var customMinutes by remember { mutableStateOf("") }
+    var customError by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1978,6 +1982,31 @@ private fun SleepTimerDialog(
                 }
                 TextButton(onClick = { SleepTimer.setSegmentEnd(); onDismiss() }) {
                     Text("本段结束停止")
+                }
+                OutlinedTextField(
+                    value = customMinutes,
+                    onValueChange = {
+                        customMinutes = it.filter { ch -> ch.isDigit() }.take(3)
+                        customError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("自定义分钟") },
+                    placeholder = { Text("1 到 180") },
+                    singleLine = true,
+                    isError = customError != null,
+                    supportingText = { customError?.let { Text(it) } },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                TextButton(onClick = {
+                    val minutes = SleepTimer.parseCustomMinutes(customMinutes)
+                    if (minutes == null) {
+                        customError = "请输入 1 到 180 的整数分钟"
+                    } else {
+                        SleepTimer.setMinutes(minutes)
+                        onDismiss()
+                    }
+                }) {
+                    Text("按自定义分钟停止")
                 }
                 if (state.isActive) {
                     TextButton(onClick = { SleepTimer.extend(segmentRemainingMs); onDismiss() }) {

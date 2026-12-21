@@ -29,12 +29,17 @@ data class SleepTimerUiState(
  */
 object SleepTimer {
     val optionsMinutes = listOf(10, 20, 30, 60)
+    const val MIN_CUSTOM_MINUTES = 1
+    const val MAX_CUSTOM_MINUTES = 180
+
+    fun parseCustomMinutes(input: String): Int? =
+        input.trim().toIntOrNull()?.takeIf { it in MIN_CUSTOM_MINUTES..MAX_CUSTOM_MINUTES }
     private val _state = MutableStateFlow(SleepTimerUiState())
     val state: StateFlow<SleepTimerUiState> = _state.asStateFlow()
 
     @Synchronized
     fun setMinutes(minutes: Int) {
-        require(minutes in optionsMinutes)
+        require(minutes in MIN_CUSTOM_MINUTES..MAX_CUSTOM_MINUTES)
         _state.value = SleepTimerUiState(SleepTimerMode.TIMED, minutes * 60_000L)
     }
 
