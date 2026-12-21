@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.ComponentName
+import android.content.ClipboardManager
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -79,11 +80,16 @@ class MainActivity : ComponentActivity() {
     private val openPlayerRequest = androidx.compose.runtime.mutableStateOf(0)
     private val sharedImportRequest = androidx.compose.runtime.mutableStateOf<Pair<Int, String>?>(null)
     private var sharedImportCount = 0
+    private val clipboardCheckRequest = androidx.compose.runtime.mutableStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra("open_player", false) == true) openPlayerRequest.value++
         handleSharedIntent(intent)
-        setContent { OrbitVoiceApp(openPlayerRequest.value, sharedImportRequest.value) }
+        setContent { OrbitVoiceApp(openPlayerRequest.value, sharedImportRequest.value, clipboardCheckRequest.value) }
+    }
+    override fun onResume() {
+        super.onResume()
+        clipboardCheckRequest.value++
     }
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
@@ -106,7 +112,7 @@ class MainActivity : ComponentActivity() {
 private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS }
 
 @Composable
-private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<Int, String>? = null) {
+private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<Int, String>? = null, clipboardCheckRequest: Int = 0) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
@@ -152,6 +158,17 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
             status = "已填入分享内容，确认后点开始生成"
         } else if (article.trim() != shared.trim()) {
             pendingSharedText = shared
+        }
+    }
+    var clipboardCandidate by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(clipboardCheckRequest, screen) {
+        if (screen != OrbitScreen.GENERATE || pendingSharedText != null) return@LaunchedEffect
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val raw = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(context)?.toString()
+        val candidate = ClipboardPrompt.candidate(raw)
+        clipboardCandidate = candidate?.takeIf {
+            ClipboardPrompt.shouldPrompt(it, article, prefs.getString("clipboard_handled", null))
         }
     }
     var targetMinutes by remember { mutableStateOf(5) }
@@ -577,6 +594,26 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             TextButton(onClick = { screen = OrbitScreen.SETTINGS }) { Text("去设置") }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    clipboardCandidate?.let { candidate ->
+                        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(selectedGradient()).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("检测到剪贴板长文本，约 ${candidate.length} 字", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text("只在本机读取，不会自动上传。点填入后才会进入朗读页，也不会自动生成。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        article = if (article.isBlank()) candidate else ShareImport.appendSharedText(article, candidate)
+                                        prefs.edit().putString("clipboard_handled", ClipboardPrompt.fingerprint(candidate)).apply()
+                                        clipboardCandidate = null
+                                        status = "已填入剪贴板内容，确认后点开始生成"
+                                    }) { Text(if (article.isBlank()) "一键填入" else "追加到当前输入") }
+                                    TextButton(onClick = {
+                                        prefs.edit().putString("clipboard_handled", ClipboardPrompt.fingerprint(candidate)).apply()
+                                        clipboardCandidate = null
+                                    }) { Text("忽略") }
+                                }
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = article,
