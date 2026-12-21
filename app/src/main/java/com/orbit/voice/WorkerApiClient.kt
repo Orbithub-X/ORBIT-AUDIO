@@ -4,6 +4,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +57,47 @@ internal object WorkerApiClient {
                 throw IllegalStateException("服务端响应未通过 MP3 数据校验")
             }
             return bytes
+        }
+    }
+
+    /**
+     * One article, one batch request. Failure is non fatal to audio and
+     * local titles remain in Room.
+     */
+    fun requestSegmentTitles(
+        base: String,
+        password: String,
+        segments: List<Pair<Int, String>>
+    ): List<CloudSegmentTitle> {
+        require(segments.isNotEmpty() && segments.size <= SegmentTitles.MAX_CLOUD_SEGMENTS) {
+            "智能标题分段数量无效"
+        }
+        val array = JSONArray()
+        for ((index, text) in segments) {
+            array.put(
+                JSONObject()
+                    .put("segmentIndex", index)
+                    .put("text", SegmentTitles.sampleForCloud(text))
+            )
+        }
+        val body = JSONObject().put("segments", array).toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder().url(normalizeBase(base) + "/api/titles")
+            .header("x-app-access-password", password).post(body).build()
+        http.newCall(request).execute().use { response ->
+            val bodyText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val parsed = parseErrorBody(bodyText)
+                val retryAfter = parsed.retryAfterSeconds
+                    ?: response.header("Retry-After")?.toIntOrNull()
+                throw TtsRequestException(
+                    response.code,
+                    errorMessage(response.code, parsed.code, retryAfter),
+                    parsed.code,
+                    retryAfter
+                )
+            }
+            return SegmentTitles.parseCloudTitles(bodyText, segments.map { it.first })
         }
     }
 

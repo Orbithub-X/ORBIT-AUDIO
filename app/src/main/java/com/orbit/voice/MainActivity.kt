@@ -163,6 +163,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     var editSegment by remember { mutableStateOf<AudioSegmentEntity?>(null) }
     var editSegmentText by remember { mutableStateOf("") }
+    var editTitleSegment by remember { mutableStateOf<AudioSegmentEntity?>(null) }
+    var editTitleText by remember { mutableStateOf("") }
+    var editSummaryText by remember { mutableStateOf("") }
+    var cloudTitlesEnabled by remember {
+        mutableStateOf(prefs.getBoolean("cloud_segment_titles", false))
+    }
     val scope = rememberCoroutineScope()
     var transferBusy by remember { mutableStateOf(false) }
     val dataTransferManager = remember(context) { DataTransferManager(context) }
@@ -415,6 +421,36 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
         }
     }
 
+    fun requestCloudTitles(itemId: String, segments: List<Pair<Int, String>>, announce: Boolean) {
+        if (!SegmentTitles.shouldRequestCloudTitles(cloudTitlesEnabled, authenticated)) {
+            if (announce) {
+                status = if (!cloudTitlesEnabled) {
+                    "云端智能标题未开启，当前只用本地标题。可在设置中开启"
+                } else {
+                    "请先验证语音服务，再生成智能标题"
+                }
+            }
+            return
+        }
+        scope.launch {
+            try {
+                val titles = withContext(Dispatchers.IO) {
+                    WorkerApiClient.requestSegmentTitles(serverUrl, password, segments)
+                }
+                withContext(Dispatchers.IO) {
+                    audioRepository.applyCloudTitles(itemId, titles)
+                }
+                if (announce) status = "智能标题已更新，手动改过的标题没有被覆盖"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (announce) {
+                    status = "智能标题生成失败，已保留本地标题，不影响音频：${error.message ?: "请稍后重试"}"
+                }
+            }
+        }
+    }
+
     OrbitTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
@@ -577,6 +613,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                             audioRepository.createItem(title, chunks)
                                         }
                                         contentId = item.id
+                                        requestCloudTitles(
+                                            item.id,
+                                            chunks.mapIndexed { index, text -> index + 1 to text },
+                                            announce = false
+                                        )
                                         operationController.updateContentId(item.id)
                                         operationController.updateStatus("已创建音频记录，开始逐段生成…")
 
@@ -748,6 +789,26 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                         if (playbackSnapshot.mediaId != null) {
                             OutlinedButton(onClick = { playerOpen = true }) { Text("打开播放页") }
                         }
+                        OutlinedButton(
+                            enabled = selectedSegments.isNotEmpty(),
+                            onClick = {
+                                if (!cloudTitlesEnabled) {
+                                    status = "云端智能标题未开启，当前只用本地标题。开启后文本会再经过文本模型"
+                                    screen = OrbitScreen.SETTINGS
+                                } else if (!authenticated) {
+                                    status = "请先验证语音服务，再生成智能标题"
+                                    screen = OrbitScreen.SETTINGS
+                                } else {
+                                    status = "正在生成智能标题…"
+                                    requestCloudTitles(
+                                        selectedItem.id,
+                                        selectedSegments.filter { it.segmentText.isNotBlank() }
+                                            .map { it.segmentIndex to it.segmentText },
+                                        announce = true
+                                    )
+                                }
+                            }
+                        ) { Text(if (cloudTitlesEnabled) "重新生成智能标题" else "开启智能标题") }
                         run {
                             val done = selectedSegments.count { it.status == AudioSegmentStatus.COMPLETED }
                             val failed = selectedSegments.count { it.status == AudioSegmentStatus.FAILED }
@@ -826,7 +887,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                         } else {
                             selectedSegments.forEach { segment ->
                                 val isCurrentSegment = playbackSnapshot.mediaId == PlaybackStateRules.mediaId(selectedItem.id, segment.segmentIndex)
-                                val segmentLabel = "第 ${segment.segmentIndex} 段" + if (isCurrentSegment) " · 正在播放" else ""
+                                val displayTitle = segment.segmentTitle.ifBlank {
+                                    SegmentTitles.localTitle(segment.segmentText, segment.segmentIndex)
+                                }
+                                val segmentLabel = "第 ${segment.segmentIndex} 段 · $displayTitle" +
+                                    if (isCurrentSegment) " · 正在播放" else ""
                                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = when { segment.status == AudioSegmentStatus.FAILED || segment.status == AudioSegmentStatus.MISSING -> MaterialTheme.colorScheme.errorContainer; isCurrentSegment -> MaterialTheme.colorScheme.primaryContainer; else -> MaterialTheme.colorScheme.surface }, contentColor = when { segment.status == AudioSegmentStatus.FAILED || segment.status == AudioSegmentStatus.MISSING -> MaterialTheme.colorScheme.onErrorContainer; isCurrentSegment -> MaterialTheme.colorScheme.onPrimaryContainer; else -> MaterialTheme.colorScheme.onSurface }), border = BorderStroke(1.dp, when { segment.status == AudioSegmentStatus.FAILED || segment.status == AudioSegmentStatus.MISSING -> MaterialTheme.colorScheme.error.copy(alpha = 0.65f); isCurrentSegment -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.outlineVariant })) {
                                     Column(
                                         Modifier.fillMaxWidth().padding(12.dp),
@@ -835,6 +900,15 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (isCurrentSegment) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                                             Text(segmentLabel, style = MaterialTheme.typography.titleMedium, color = when { segment.status == AudioSegmentStatus.FAILED || segment.status == AudioSegmentStatus.MISSING -> MaterialTheme.colorScheme.onErrorContainer; isCurrentSegment -> MaterialTheme.colorScheme.onPrimaryContainer; else -> MaterialTheme.colorScheme.onSurface })
+                                        }
+                                        if (segment.segmentSummary.isNotBlank()) {
+                                            Text(
+                                                segment.segmentSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         Text(
                                             when (segment.status) {
@@ -914,6 +988,14 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                                 TextButton(enabled = !busy, onClick = { editSegment = segment; editSegmentText = segment.segmentText }) { Text("改字") }
                                             }
                                             TextButton(
+                                                enabled = !busy,
+                                                onClick = {
+                                                    editTitleSegment = segment
+                                                    editTitleText = displayTitle
+                                                    editSummaryText = segment.segmentSummary
+                                                }
+                                            ) { Text("改标题") }
+                                            TextButton(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
                                                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
                                                 onClick = {
@@ -988,6 +1070,33 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                 importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                             }
                         ) { Text("导入数据包") }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsGroupTitle("分段标题")
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("云端智能标题", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "开启后，每篇文章只发一次请求，分段抽样文本会再经过文本模型生成小标题和摘要。关闭时只用本地标题，不发送标题请求。默认关闭。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = cloudTitlesEnabled,
+                            onCheckedChange = { enabled ->
+                                cloudTitlesEnabled = enabled
+                                prefs.edit().putBoolean("cloud_segment_titles", enabled).apply()
+                                status = if (enabled) {
+                                    "已开启云端智能标题。新建文章会自动生成，旧文章可在详情页重新生成"
+                                } else {
+                                    "已关闭云端智能标题，只用本地标题"
+                                }
+                            }
+                        )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("语音服务")
@@ -1126,7 +1235,18 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                 ) {
                     FullPlayerPage(
                         title = playingItem?.title ?: "正在播放",
-                        subtitle = playingItem?.let { "${it.completedSegments}/${it.totalSegments} 段" } ?: "",
+                        subtitle = run {
+                            val current = selectedSegments.firstOrNull {
+                                playbackSnapshot.mediaId == PlaybackStateRules.mediaId(it.audioItemId, it.segmentIndex)
+                            }
+                            if (current != null) {
+                                "第 ${current.segmentIndex} 段 · " + current.segmentTitle.ifBlank {
+                                    SegmentTitles.localTitle(current.segmentText, current.segmentIndex)
+                                }
+                            } else {
+                                playingItem?.let { "${it.completedSegments}/${it.totalSegments} 段" } ?: ""
+                            }
+                        },
                         playbackController = playbackController,
                         controllerConnected = mediaController != null,
                         snapshot = playbackSnapshot,
@@ -1138,6 +1258,52 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
         }
     }
 
+    if (editTitleSegment != null) {
+        val target = editTitleSegment!!
+        AlertDialog(
+            onDismissRequest = { editTitleSegment = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("修改第 ${target.segmentIndex} 段标题") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editTitleText,
+                        onValueChange = { editTitleText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("小标题") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = editSummaryText,
+                        onValueChange = { editSummaryText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("一句话摘要") }
+                    )
+                    Text("手动改过的标题不会被云端结果覆盖。清空标题会恢复本地标题。", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val title = editTitleText
+                    val summary = editSummaryText
+                    editTitleSegment = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            audioRepository.updateSegmentTitle(
+                                target.audioItemId, target.segmentIndex, title, summary
+                            )
+                        }
+                        status = "分段标题已保存"
+                    }
+                }) { Text("保存标题") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editTitleSegment = null }) { Text("取消") }
+            }
+        )
+    }
     if (editSegment != null) {
         val target = editSegment!!
         AlertDialog(

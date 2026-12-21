@@ -48,6 +48,10 @@ class PlaybackQueueFactory(
         val mediaItems = valid.mapIndexed { index, (segment, file) ->
             val remainingMs = durations.drop(index).sum()
             val remainingText = if (remainingMs > 0L) " · 剩余约 ${((remainingMs + 59999L) / 60000L).coerceAtLeast(1L)} 分钟" else ""
+            val segmentTitle = segment.segmentTitle.ifBlank {
+                SegmentTitles.localTitle(segment.segmentText, segment.segmentIndex)
+            }
+            val subtitle = "第 ${segment.segmentIndex} 段 · $segmentTitle$remainingText"
             MediaItem.Builder()
                 .setMediaId(PlaybackStateRules.mediaId(articleId, segment.segmentIndex))
                 .setUri(Uri.fromFile(file))
@@ -55,8 +59,8 @@ class PlaybackQueueFactory(
                     MediaMetadata.Builder()
                         .setTitle(article.title)
                         .setDisplayTitle(article.title)
-                        .setSubtitle("第 ${segment.segmentIndex} 段$remainingText")
-                        .setDescription("第 ${segment.segmentIndex} 段$remainingText")
+                        .setSubtitle(subtitle)
+                        .setDescription(segment.segmentSummary.ifBlank { subtitle })
                         .setArtworkUri(Uri.parse("android.resource://com.orbit.audio/drawable/ic_notification_large"))
                         .setArtist("Orbit Audio")
                         .setAlbumTitle("Orbit Audio")

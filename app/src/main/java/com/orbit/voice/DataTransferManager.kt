@@ -51,13 +51,17 @@ class DataTransferManager(context: Context) {
                         segmentIndex = index,
                         status = AudioSegmentStatus.COMPLETED,
                         fileEntry = DataTransferRules.expectedFileEntry(item.id, index),
-                        fileSizeBytes = file.length(),
-                        durationMs = segment.durationMs,
-                        createdAt = segment.createdAt,
-                        segmentText = segment.segmentText,
+                        fileSizeBytes = file!!.length(),
+                        durationMs = segment!!.durationMs,
+                        createdAt = segment!!.createdAt,
+                        segmentText = segment!!.segmentText,
                         failureReason = null,
-                        attemptCount = segment.attemptCount,
-                        lastAttemptAt = segment.lastAttemptAt
+                        attemptCount = segment!!.attemptCount,
+                        lastAttemptAt = segment!!.lastAttemptAt,
+                        segmentTitle = segment!!.segmentTitle,
+                        segmentSummary = segment!!.segmentSummary,
+                        segmentTitleSource = segment!!.segmentTitleSource,
+                        titleManuallyEdited = segment!!.titleManuallyEdited
                     )
                 } else {
                     TransferSegment(
@@ -74,7 +78,11 @@ class DataTransferManager(context: Context) {
                         segmentText = segment?.segmentText.orEmpty(),
                         failureReason = segment?.failureReason,
                         attemptCount = segment?.attemptCount ?: 0,
-                        lastAttemptAt = segment?.lastAttemptAt
+                        lastAttemptAt = segment?.lastAttemptAt,
+                        segmentTitle = segment?.segmentTitle.orEmpty(),
+                        segmentSummary = segment?.segmentSummary.orEmpty(),
+                        segmentTitleSource = segment?.segmentTitleSource ?: SegmentTitleSource.LOCAL,
+                        titleManuallyEdited = segment?.titleManuallyEdited ?: false
                     )
                 }
             }
@@ -179,7 +187,15 @@ class DataTransferManager(context: Context) {
                             segmentText = segment.segmentText,
                             failureReason = segment.failureReason,
                             attemptCount = segment.attemptCount,
-                            lastAttemptAt = segment.lastAttemptAt
+                            lastAttemptAt = segment.lastAttemptAt,
+                            segmentTitle = segment.segmentTitle.ifBlank {
+                                SegmentTitles.localTitle(segment.segmentText, segment.segmentIndex)
+                            },
+                            segmentSummary = segment.segmentSummary.ifBlank {
+                                SegmentTitles.localSummary(segment.segmentText)
+                            },
+                            segmentTitleSource = segment.segmentTitleSource,
+                            titleManuallyEdited = segment.titleManuallyEdited
                         )
                     })
                     source.progress?.let { progress ->

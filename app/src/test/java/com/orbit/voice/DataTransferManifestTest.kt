@@ -29,7 +29,11 @@ class DataTransferManifestTest {
                         segmentText = "第一段文本。",
                         failureReason = null,
                         attemptCount = 1,
-                        lastAttemptAt = 115L
+                        lastAttemptAt = 115L,
+                        segmentTitle = "第一段标题",
+                        segmentSummary = "第一段摘要。",
+                        segmentTitleSource = SegmentTitleSource.CLOUD,
+                        titleManuallyEdited = false
                     ),
                     TransferSegment(
                         segmentIndex = 2,
@@ -52,6 +56,19 @@ class DataTransferManifestTest {
     @Test fun manifestRoundTrips() {
         val manifest = sampleManifest()
         assertEquals(manifest, TransferManifestCodec.decode(TransferManifestCodec.encode(manifest)))
+    }
+
+    @Test fun oldManifestWithoutTitleFieldsStillImports() {
+        val encoded = TransferManifestCodec.encode(sampleManifest())
+            .replace(Regex(",\"segmentTitle\":\"[^\"]*\""), "")
+            .replace(Regex(",\"segmentSummary\":\"[^\"]*\""), "")
+            .replace(Regex(",\"segmentTitleSource\":\"[^\"]*\""), "")
+            .replace(Regex(",\"titleManuallyEdited\":(true|false)"), "")
+        val segment = TransferManifestCodec.decode(encoded).items.single().segments.first()
+        assertEquals("", segment.segmentTitle)
+        assertEquals("", segment.segmentSummary)
+        assertEquals(SegmentTitleSource.LOCAL, segment.segmentTitleSource)
+        assertFalse(segment.titleManuallyEdited)
     }
 
     @Test fun manifestContainsNoCredentialFields() {
