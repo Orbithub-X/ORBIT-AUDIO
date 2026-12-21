@@ -57,7 +57,7 @@ class PlaybackStateRulesTest {
     }
 
     @Test fun relativeSeekHandlesShortAndUnknownDurations() {
-        assertEquals(PlaybackStateRules.SeekTarget(2, 3_000L),
+        assertEquals(PlaybackStateRules.SeekTarget(2, 8_000L),
             PlaybackStateRules.relativeSeekTarget(0, 8_000L, listOf(10_000L, 5_000L, 60_000L), 15_000L))
         assertEquals(PlaybackStateRules.SeekTarget(1, 0L),
             PlaybackStateRules.relativeSeekTarget(2, 2_000L, listOf(60_000L, null, 60_000L), -15_000L))
