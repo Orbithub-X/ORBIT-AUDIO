@@ -60,10 +60,10 @@ class DataTransferManifestTest {
 
     @Test fun oldManifestWithoutTitleFieldsStillImports() {
         val encoded = TransferManifestCodec.encode(sampleManifest())
-            .replace(Regex(",\\"segmentTitle\\":\\"[^\\"]*\\""), "")
-            .replace(Regex(",\\"segmentSummary\\":\\"[^\\"]*\\""), "")
-            .replace(Regex(",\\"segmentTitleSource\\":\\"[^\\"]*\\""), "")
-            .replace(Regex(",\\"titleManuallyEdited\\":(true|false)"), "")
+            .replace(Regex(",\"segmentTitle\":\"[^\"]*\""), "")
+            .replace(Regex(",\"segmentSummary\":\"[^\"]*\""), "")
+            .replace(Regex(",\"segmentTitleSource\":\"[^\"]*\""), "")
+            .replace(Regex(",\"titleManuallyEdited\":(true|false)"), "")
         val segment = TransferManifestCodec.decode(encoded).items.single().segments.first()
         assertEquals("", segment.segmentTitle)
         assertEquals("", segment.segmentSummary)
