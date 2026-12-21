@@ -24,6 +24,12 @@ object AudioItemStatus {
     }
 }
 
+object SegmentTitleSource {
+    const val LOCAL = "LOCAL"
+    const val CLOUD = "CLOUD"
+    const val MANUAL = "MANUAL"
+}
+
 object AudioSegmentStatus {
     const val PENDING = "PENDING"
     const val COMPLETED = "COMPLETED"
@@ -73,5 +79,9 @@ data class AudioSegmentEntity(
     @ColumnInfo(defaultValue = "''") val segmentText: String = "",
     val failureReason: String? = null,
     @ColumnInfo(defaultValue = "0") val attemptCount: Int = 0,
-    val lastAttemptAt: Long? = null
+    val lastAttemptAt: Long? = null,
+    @ColumnInfo(defaultValue = "''") val segmentTitle: String = "",
+    @ColumnInfo(defaultValue = "''") val segmentSummary: String = "",
+    @ColumnInfo(defaultValue = "'LOCAL'") val segmentTitleSource: String = SegmentTitleSource.LOCAL,
+    @ColumnInfo(defaultValue = "0") val titleManuallyEdited: Boolean = false
 )

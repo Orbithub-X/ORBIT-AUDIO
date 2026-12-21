@@ -53,7 +53,10 @@ class AudioRepository(
                         fileSizeBytes = 0L,
                         durationMs = null,
                         createdAt = now,
-                        segmentText = segmentTexts[index - 1]
+                        segmentText = segmentTexts[index - 1],
+                        segmentTitle = SegmentTitles.localTitle(segmentTexts[index - 1], index),
+                        segmentSummary = SegmentTitles.localSummary(segmentTexts[index - 1]),
+                        segmentTitleSource = SegmentTitleSource.LOCAL
                     )
                 }
             )
@@ -96,6 +99,12 @@ class AudioRepository(
             durationMs = existing?.durationMs,
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
             segmentText = existing?.segmentText.orEmpty(),
+            segmentTitle = existing?.segmentTitle?.ifBlank {
+                SegmentTitles.localTitle(existing.segmentText, segmentIndex)
+            } ?: SegmentTitles.localTitle("", segmentIndex),
+            segmentSummary = existing?.segmentSummary.orEmpty(),
+            segmentTitleSource = existing?.segmentTitleSource ?: SegmentTitleSource.LOCAL,
+            titleManuallyEdited = existing?.titleManuallyEdited ?: false,
             failureReason = null,
             attemptCount = maxOf(existing?.attemptCount ?: 0, 1),
             lastAttemptAt = System.currentTimeMillis()
@@ -125,7 +134,58 @@ class AudioRepository(
     suspend fun updateSegmentText(audioItemId: String, segmentIndex: Int, text: String) {
         val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
         if (existing.status == AudioSegmentStatus.COMPLETED) return
-        dao.updateSegment(existing.copy(segmentText = text.trim()))
+        val cleanText = text.trim()
+        dao.updateSegment(
+            if (existing.titleManuallyEdited) {
+                existing.copy(segmentText = cleanText)
+            } else {
+                existing.copy(
+                    segmentText = cleanText,
+                    segmentTitle = SegmentTitles.localTitle(cleanText, segmentIndex),
+                    segmentSummary = SegmentTitles.localSummary(cleanText),
+                    segmentTitleSource = SegmentTitleSource.LOCAL
+                )
+            }
+        )
+    }
+
+    suspend fun updateSegmentTitle(
+        audioItemId: String,
+        segmentIndex: Int,
+        title: String,
+        summary: String
+    ) {
+        val existing = dao.getSegment(audioItemId, segmentIndex) ?: return
+        val cleanTitle = SegmentTitles.clean(title).take(32)
+        dao.updateSegment(
+            if (cleanTitle.isBlank()) {
+                existing.copy(
+                    segmentTitle = SegmentTitles.localTitle(existing.segmentText, segmentIndex),
+                    segmentSummary = SegmentTitles.localSummary(existing.segmentText),
+                    segmentTitleSource = SegmentTitleSource.LOCAL,
+                    titleManuallyEdited = false
+                )
+            } else {
+                existing.copy(
+                    segmentTitle = cleanTitle,
+                    segmentSummary = SegmentTitles.clean(summary).take(120),
+                    segmentTitleSource = SegmentTitleSource.MANUAL,
+                    titleManuallyEdited = true
+                )
+            }
+        )
+    }
+
+    /** Applies a validated cloud batch. Manual titles always win. */
+    suspend fun applyCloudTitles(audioItemId: String, titles: List<CloudSegmentTitle>) {
+        val byIndex = titles.associateBy { it.segmentIndex }
+        database.withTransaction {
+            for (segment in dao.getSegments(audioItemId)) {
+                val cloud = byIndex[segment.segmentIndex] ?: continue
+                val updated = SegmentTitles.applyCloudTitle(segment, cloud)
+                if (updated != segment) dao.updateSegment(updated)
+            }
+        }
     }
 
     suspend fun markSegmentFailed(audioItemId: String, segmentIndex: Int, reason: String) {
@@ -201,6 +261,12 @@ class AudioRepository(
                         durationMs = current?.durationMs,
                         createdAt = current?.createdAt ?: expectedFile.lastModified(),
                         segmentText = current?.segmentText.orEmpty(),
+                        segmentTitle = current?.segmentTitle?.ifBlank {
+                            SegmentTitles.localTitle(current.segmentText, index)
+                        } ?: SegmentTitles.localTitle("", index),
+                        segmentSummary = current?.segmentSummary.orEmpty(),
+                        segmentTitleSource = current?.segmentTitleSource ?: SegmentTitleSource.LOCAL,
+                        titleManuallyEdited = current?.titleManuallyEdited ?: false,
                         failureReason = null,
                         attemptCount = current?.attemptCount ?: 0,
                         lastAttemptAt = current?.lastAttemptAt
@@ -210,6 +276,20 @@ class AudioRepository(
                     } else if (current != recovered) {
                         dao.updateSegment(recovered)
                     }
+                } else if (current != null && current.segmentTitle.isBlank() && current.segmentText.isNotBlank()) {
+                    dao.updateSegment(
+                        current.copy(
+                            segmentTitle = SegmentTitles.localTitle(current.segmentText, index),
+                            segmentSummary = current.segmentSummary.ifBlank {
+                                SegmentTitles.localSummary(current.segmentText)
+                            },
+                            segmentTitleSource = if (current.titleManuallyEdited) {
+                                SegmentTitleSource.MANUAL
+                            } else {
+                                SegmentTitleSource.LOCAL
+                            }
+                        )
+                    )
                 } else if (current?.status == AudioSegmentStatus.COMPLETED) {
                     dao.updateSegment(current.copy(status = AudioSegmentStatus.MISSING))
                 } else if (current?.status == AudioSegmentStatus.PENDING &&

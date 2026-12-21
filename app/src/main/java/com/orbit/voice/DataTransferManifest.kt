@@ -31,7 +31,11 @@ data class TransferSegment(
     val segmentText: String,
     val failureReason: String?,
     val attemptCount: Int,
-    val lastAttemptAt: Long?
+    val lastAttemptAt: Long?,
+    val segmentTitle: String = "",
+    val segmentSummary: String = "",
+    val segmentTitleSource: String = SegmentTitleSource.LOCAL,
+    val titleManuallyEdited: Boolean = false
 )
 
 data class TransferProgress(
@@ -55,6 +59,9 @@ object DataTransferRules {
     private val itemStatuses = setOf(
         AudioItemStatus.GENERATING, AudioItemStatus.COMPLETED, AudioItemStatus.PARTIAL,
         AudioItemStatus.INTERRUPTED, AudioItemStatus.FAILED
+    )
+    private val titleSources = setOf(
+        SegmentTitleSource.LOCAL, SegmentTitleSource.CLOUD, SegmentTitleSource.MANUAL
     )
     private val segmentStatuses = setOf(
         AudioSegmentStatus.PENDING, AudioSegmentStatus.COMPLETED, AudioSegmentStatus.FAILED,
@@ -95,6 +102,9 @@ object DataTransferRules {
                 require(segment.status in segmentStatuses) { "数据包包含无效的分段状态" }
                 require(segment.fileSizeBytes in 0..MAX_SEGMENT_BYTES) { "分段文件大小无效" }
                 require(segment.attemptCount >= 0) { "分段尝试次数无效" }
+                require(segment.segmentTitle.length <= 200) { "分段标题过长" }
+                require(segment.segmentSummary.length <= 500) { "分段摘要过长" }
+                require(segment.segmentTitleSource in titleSources) { "分段标题来源无效" }
                 if (segment.status == AudioSegmentStatus.COMPLETED) {
                     require(segment.fileEntry == expectedFileEntry(item.id, segment.segmentIndex)) {
                         "已完成分段缺少对应的 MP3 文件记录"
@@ -163,6 +173,10 @@ object TransferManifestCodec {
                 out.append(",\"failureReason\":").append(segment.failureReason?.let(::quoted) ?: "null")
                 out.append(",\"attemptCount\":").append(segment.attemptCount)
                 out.append(",\"lastAttemptAt\":").append(segment.lastAttemptAt?.toString() ?: "null")
+                out.append(",\"segmentTitle\":").append(quoted(segment.segmentTitle))
+                out.append(",\"segmentSummary\":").append(quoted(segment.segmentSummary))
+                out.append(",\"segmentTitleSource\":").append(quoted(segment.segmentTitleSource))
+                out.append(",\"titleManuallyEdited\":").append(segment.titleManuallyEdited)
                 out.append('}')
             }
             out.append("],\"progress\":")
@@ -211,7 +225,12 @@ object TransferManifestCodec {
                             segmentText = segment.requiredString("segmentText"),
                             failureReason = segment.optionalString("failureReason"),
                             attemptCount = segment.requiredInt("attemptCount"),
-                            lastAttemptAt = segment.optionalLong("lastAttemptAt")
+                            lastAttemptAt = segment.optionalLong("lastAttemptAt"),
+                            segmentTitle = segment.optionalString("segmentTitle").orEmpty(),
+                            segmentSummary = segment.optionalString("segmentSummary").orEmpty(),
+                            segmentTitleSource = segment.optionalString("segmentTitleSource")
+                                ?: SegmentTitleSource.LOCAL,
+                            titleManuallyEdited = segment.optionalBoolean("titleManuallyEdited")
                         )
                     },
                     progress = (item["progress"] as? Map<*, *>)?.let { progress ->
@@ -280,6 +299,12 @@ object TransferManifestCodec {
 
     private fun Map<*, *>.requiredBoolean(key: String): Boolean =
         this[key] as? Boolean ?: throw IllegalArgumentException("数据包缺少字段：$key")
+
+    private fun Map<*, *>.optionalBoolean(key: String): Boolean = when (val value = this[key]) {
+        null -> false
+        is Boolean -> value
+        else -> throw IllegalArgumentException("数据包字段类型无效：$key")
+    }
 
     private fun Map<*, *>.requiredList(key: String): List<*> =
         this[key] as? List<*> ?: throw IllegalArgumentException("数据包缺少字段：$key")
