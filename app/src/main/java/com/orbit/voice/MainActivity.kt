@@ -77,22 +77,36 @@ import java.util.Date
 
 class MainActivity : ComponentActivity() {
     private val openPlayerRequest = androidx.compose.runtime.mutableStateOf(0)
+    private val sharedImportRequest = androidx.compose.runtime.mutableStateOf<Pair<Int, String>?>(null)
+    private var sharedImportCount = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra("open_player", false) == true) openPlayerRequest.value++
-        setContent { OrbitVoiceApp(openPlayerRequest.value) }
+        handleSharedIntent(intent)
+        setContent { OrbitVoiceApp(openPlayerRequest.value, sharedImportRequest.value) }
     }
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("open_player", false)) openPlayerRequest.value++
+        handleSharedIntent(intent)
+    }
+    private fun handleSharedIntent(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_SEND) return
+        if (!ShareImport.isSupportedTextType(intent.type)) return
+        val merged = ShareImport.mergeSharedText(
+            intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT),
+            intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()
+        ) ?: return
+        sharedImportCount++
+        sharedImportRequest.value = sharedImportCount to merged
     }
 }
 
 private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS }
 
 @Composable
-private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
+private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<Int, String>? = null) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
@@ -128,9 +142,20 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
     var passwordVisible by remember { mutableStateOf(false) }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var article by remember { mutableStateOf("") }
+    var pendingSharedText by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf("正在读取本地配置…") }
+    LaunchedEffect(sharedImportRequest?.first) {
+        val shared = sharedImportRequest?.second ?: return@LaunchedEffect
+        screen = OrbitScreen.GENERATE
+        if (article.isBlank()) {
+            article = shared
+            status = "已填入分享内容，确认后点开始生成"
+        } else if (article.trim() != shared.trim()) {
+            pendingSharedText = shared
+        }
+    }
     var targetMinutes by remember { mutableStateOf(5) }
     var showAdvancedGeneration by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("正在读取本地配置…") }
     var playbackStatus by remember { mutableStateOf("") }
     val operationController = remember(app) { AudioOperationController(app.operationCoordinator) }
     val busy by operationController.busy.collectAsState()
@@ -240,11 +265,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
             // its live queue with a stale Room checkpoint during Activity recreation.
             PlaybackStateRules.articleIdFromMediaId(activeMediaId)?.let { activeArticleId ->
                 selectedItemId = activeArticleId
-                screen = OrbitScreen.DETAIL
+                if (sharedImportRequest == null) screen = OrbitScreen.DETAIL
             }
         } else if (saved != null && playbackController.restore(saved)) {
             selectedItemId = saved.article.id
-            screen = OrbitScreen.DETAIL
+            if (sharedImportRequest == null) screen = OrbitScreen.DETAIL
             status = "已恢复上次播放位置，点击继续即可播放"
         }
     }
@@ -1329,6 +1354,32 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                 }) { Text("保存并重试本段") }
             },
             dismissButton = { TextButton(onClick = { editSegment = null }) { Text("取消") } }
+        )
+    }
+    pendingSharedText?.let { shared ->
+        AlertDialog(
+            onDismissRequest = { pendingSharedText = null },
+            title = { Text("收到分享内容") },
+            text = { Text("朗读页已有输入。替换会清掉当前输入，追加会把分享内容接在后面。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    article = ShareImport.appendSharedText(article, shared)
+                    pendingSharedText = null
+                    screen = OrbitScreen.GENERATE
+                    status = "已追加分享内容，确认后点开始生成"
+                }) { Text("追加") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingSharedText = null }) { Text("取消") }
+                    TextButton(onClick = {
+                        article = shared
+                        pendingSharedText = null
+                        screen = OrbitScreen.GENERATE
+                        status = "已替换为分享内容，确认后点开始生成"
+                    }) { Text("替换") }
+                }
+            }
         )
     }
     if (deleteTarget != null) {
