@@ -52,6 +52,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
@@ -583,6 +588,8 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                 }
                             },
                             onOpen = { playerOpen = true },
+                            onSeekBack = { playbackController.seekBy(-15_000L) },
+                            onSeekForward = { playbackController.seekBy(15_000L) },
                             sleepTimerLabel = sleepTimerState.label(),
                             sleepTimerActive = sleepTimerState.isActive,
                             onSleepTimer = { sleepTimerDialogOpen = true }
@@ -1696,12 +1703,56 @@ private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, 
     }
 }
 
+/**
+ * Icon and label live inside one clickable surface, so tapping the icon,
+ * the number, or anywhere in the button bounds triggers the same seek.
+ * The whole surface is at least 48dp in both dimensions and shows the
+ * default ripple press feedback.
+ */
+@Composable
+private fun Seek15Button(
+    forward: Boolean,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    contentColor: Color,
+    containerColor: Color = Color.Transparent,
+    onClick: () -> Unit
+) {
+    val label = if (forward) "快进15秒" else "快退15秒"
+    val tint = contentColor.copy(alpha = if (enabled) 1f else 0.35f)
+    Box(
+        modifier = Modifier
+            .size(width = if (compact) 52.dp else 56.dp, height = if (compact) 48.dp else 56.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(if (enabled) containerColor else containerColor.copy(alpha = 0.4f))
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(
+                imageVector = if (forward) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+            )
+            Text(
+                "15秒",
+                style = MaterialTheme.typography.labelSmall,
+                color = tint
+            )
+        }
+    }
+}
+
 @Composable
 private fun MiniPlayerBar(
     title: String,
     isPlaying: Boolean,
     onToggle: () -> Unit,
     onOpen: () -> Unit,
+    onSeekBack: () -> Unit = {},
+    onSeekForward: () -> Unit = {},
     sleepTimerLabel: String = "睡眠定时",
     sleepTimerActive: Boolean = false,
     onSleepTimer: () -> Unit = {}
@@ -1722,7 +1773,9 @@ private fun MiniPlayerBar(
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
                 )
             }
-            TextButton(onClick = onSleepTimer) {
+            Seek15Button(forward = false, compact = true, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, onClick = onSeekBack)
+            Seek15Button(forward = true, compact = true, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, onClick = onSeekForward)
+            TextButton(onClick = onSleepTimer, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Text(
                     if (sleepTimerActive) sleepTimerLabel else "定时",
                     style = MaterialTheme.typography.bodySmall,
@@ -1910,7 +1963,8 @@ private fun FullPlayerPage(
                 IconButton(enabled = controllerConnected, onClick = { playbackController.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "上一段", tint = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f), modifier = Modifier.size(36.dp))
                 }
-                Spacer(Modifier.width(24.dp))
+                Seek15Button(forward = false, enabled = controllerConnected, contentColor = Color.White, containerColor = Color.White.copy(alpha = 0.14f), onClick = { playbackController.seekBy(-15_000L) })
+                Spacer(Modifier.width(4.dp))
                 Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White.copy(alpha = if (controllerConnected) 1f else 0.45f)).clickable(enabled = controllerConnected) {
                     if (snapshot.isPlaying) playbackController.pause() else {
                         if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
@@ -1919,7 +1973,8 @@ private fun FullPlayerPage(
                 }, contentAlignment = Alignment.Center) {
                     Icon(if (snapshot.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (snapshot.isPlaying) "暂停" else "继续播放", tint = OrbitColors.navy800, modifier = Modifier.size(40.dp))
                 }
-                Spacer(Modifier.width(24.dp))
+                Spacer(Modifier.width(4.dp))
+                Seek15Button(forward = true, enabled = controllerConnected, contentColor = Color.White, containerColor = Color.White.copy(alpha = 0.14f), onClick = { playbackController.seekBy(15_000L) })
                 IconButton(enabled = controllerConnected, onClick = { playbackController.seekToNext() }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "下一段", tint = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f), modifier = Modifier.size(36.dp))
                 }

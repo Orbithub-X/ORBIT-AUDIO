@@ -33,4 +33,35 @@ class PlaybackStateRulesTest {
         assertNull(PlaybackStateRules.articleIdFromMediaId(null))
         assertNull(PlaybackStateRules.articleIdFromMediaId("invalid"))
     }
+
+    @Test fun relativeSeekStaysWithinSegmentAndClampsBoundaries() {
+        val durations = listOf(60_000L, 60_000L, 60_000L)
+        assertEquals(PlaybackStateRules.SeekTarget(1, 35_000L),
+            PlaybackStateRules.relativeSeekTarget(1, 20_000L, durations, 15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(1, 5_000L),
+            PlaybackStateRules.relativeSeekTarget(1, 20_000L, durations, -15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(0, 0L),
+            PlaybackStateRules.relativeSeekTarget(0, 5_000L, durations, -15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(2, 60_000L),
+            PlaybackStateRules.relativeSeekTarget(2, 55_000L, durations, 15_000L))
+    }
+
+    @Test fun relativeSeekCrossesOnlyQueuedSegments() {
+        val durations = listOf(60_000L, 60_000L)
+        assertEquals(PlaybackStateRules.SeekTarget(1, 10_000L),
+            PlaybackStateRules.relativeSeekTarget(0, 55_000L, durations, 15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(0, 50_000L),
+            PlaybackStateRules.relativeSeekTarget(1, 5_000L, durations, -15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(1, 0L),
+            PlaybackStateRules.relativeSeekTarget(0, 45_000L, durations, 15_000L))
+    }
+
+    @Test fun relativeSeekHandlesShortAndUnknownDurations() {
+        assertEquals(PlaybackStateRules.SeekTarget(2, 8_000L),
+            PlaybackStateRules.relativeSeekTarget(0, 8_000L, listOf(10_000L, 5_000L, 60_000L), 15_000L))
+        assertEquals(PlaybackStateRules.SeekTarget(1, 0L),
+            PlaybackStateRules.relativeSeekTarget(2, 2_000L, listOf(60_000L, null, 60_000L), -15_000L))
+        assertNull(PlaybackStateRules.relativeSeekTarget(0, 0L, emptyList(), 15_000L))
+        assertNull(PlaybackStateRules.relativeSeekTarget(3, 0L, listOf(60_000L), 15_000L))
+    }
 }
