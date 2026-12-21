@@ -51,17 +51,17 @@ class DataTransferManager(context: Context) {
                         segmentIndex = index,
                         status = AudioSegmentStatus.COMPLETED,
                         fileEntry = DataTransferRules.expectedFileEntry(item.id, index),
-                        fileSizeBytes = file.length(),
-                        durationMs = segment.durationMs,
-                        createdAt = segment.createdAt,
-                        segmentText = segment.segmentText,
+                        fileSizeBytes = file!!.length(),
+                        durationMs = segment!!.durationMs,
+                        createdAt = segment!!.createdAt,
+                        segmentText = segment!!.segmentText,
                         failureReason = null,
-                        attemptCount = segment.attemptCount,
-                        lastAttemptAt = segment.lastAttemptAt,
-                        segmentTitle = segment.segmentTitle,
-                        segmentSummary = segment.segmentSummary,
-                        segmentTitleSource = segment.segmentTitleSource,
-                        titleManuallyEdited = segment.titleManuallyEdited
+                        attemptCount = segment!!.attemptCount,
+                        lastAttemptAt = segment!!.lastAttemptAt,
+                        segmentTitle = segment!!.segmentTitle,
+                        segmentSummary = segment!!.segmentSummary,
+                        segmentTitleSource = segment!!.segmentTitleSource,
+                        titleManuallyEdited = segment!!.titleManuallyEdited
                     )
                 } else {
                     TransferSegment(
