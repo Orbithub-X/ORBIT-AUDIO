@@ -8,6 +8,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -38,6 +40,7 @@ object OrbitGradients {
     val brand = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF6A7FC4)))
     val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF93A5D9)))
     val selected = Brush.horizontalGradient(listOf(Color(0xFFEDF3F9), Color(0xFFE3ECF5), Color(0xFFE8EBF6)))
+    val selectedDark = Brush.horizontalGradient(listOf(Color(0xFF1D3560), Color(0xFF243A5E), Color(0xFF2C3E66)))
     val player = Brush.verticalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F)))
 }
 
@@ -68,7 +71,9 @@ private val LightColors = lightColorScheme(
     outline = Color(0xFFCFC8BB),
     outlineVariant = Color(0xFFE7E2D8),
     error = Color(0xFFB3261E),
-    onError = Color.White
+    onError = Color.White,
+    errorContainer = Color(0xFFF6E3E0),
+    onErrorContainer = Color(0xFF7A1F1A)
 )
 
 private val DarkColors = darkColorScheme(
@@ -86,7 +91,7 @@ private val DarkColors = darkColorScheme(
     onTertiaryContainer = Color(0xFFE8EBF6),
     background = Color(0xFF10151F),
     onBackground = Color(0xFFE8ECF2),
-    surface = Color(0xFF171E2B),
+    surface = Color(0xFF1A2436),
     onSurface = Color(0xFFE8ECF2),
     surfaceVariant = Color(0xFF1E2A3D),
     surfaceContainerLowest = Color(0xFF10151F),
@@ -94,10 +99,12 @@ private val DarkColors = darkColorScheme(
     surfaceContainer = Color(0xFF1B2638),
     surfaceContainerHigh = Color(0xFF243A5E),
     surfaceContainerHighest = Color(0xFF2C3E66),
-    onSurfaceVariant = Color(0xFF9AA6B5),
-    outline = Color(0xFF3A4A63),
-    outlineVariant = Color(0xFF263042),
-    error = Color(0xFFF2B8B5),
+    onSurfaceVariant = Color(0xFFB8C4D4),
+    outline = Color(0xFF526B8F),
+    outlineVariant = Color(0xFF354A66),
+    error = Color(0xFFFFB4AB),
+    errorContainer = Color(0xFF5C1A16),
+    onErrorContainer = Color(0xFFFFDAD6),
     onError = Color(0xFF601410)
 )
 
@@ -158,10 +165,18 @@ fun OrbitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = OrbitTypography,
-        shapes = OrbitShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalOrbitDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            typography = OrbitTypography,
+            shapes = OrbitShapes,
+            content = content
+        )
+    }
 }
+
+val LocalOrbitDarkTheme = compositionLocalOf { false }
+
+@Composable
+fun selectedGradient(): Brush =
+    if (LocalOrbitDarkTheme.current) OrbitGradients.selectedDark else OrbitGradients.selected

@@ -1,11 +1,15 @@
 package com.orbit.voice
 
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.ForwardingPlayer
 import android.util.Log
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.media3.session.DefaultMediaNotificationProvider
 import android.os.Process
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -117,6 +121,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val repository = (application as OrbitVoiceApplication).audioRepository
@@ -149,9 +154,22 @@ class PlaybackService : MediaSessionService() {
                 exoPlayer.seekToNextMediaItem()
             }
         }
+        val sessionActivity = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).putExtra("open_player", true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(controllerAuthorization.callback)
+            .setSessionActivity(sessionActivity)
             .build()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId("orbit_playback")
+                .setNotificationId(1001)
+                .build().apply { setSmallIcon(R.drawable.ic_notification) }
+        )
 
         checkpointJob = serviceScope.launch {
             while (isActive) {

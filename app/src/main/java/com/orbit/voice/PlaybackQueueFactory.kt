@@ -1,6 +1,7 @@
 package com.orbit.voice
 
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
@@ -33,15 +34,30 @@ class PlaybackQueueFactory(
         }
         if (valid.isEmpty()) return null
 
-        val mediaItems = valid.map { (segment, file) ->
+        val durations = valid.map { (_, file) ->
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally {
+                    retriever.release()
+                }
+            }.getOrDefault(0L)
+        }
+        val mediaItems = valid.mapIndexed { index, (segment, file) ->
+            val remainingMs = durations.drop(index).sum()
+            val remainingText = if (remainingMs > 0L) " · 剩余约 ${((remainingMs + 59999L) / 60000L).coerceAtLeast(1L)} 分钟" else ""
             MediaItem.Builder()
                 .setMediaId(PlaybackStateRules.mediaId(articleId, segment.segmentIndex))
                 .setUri(Uri.fromFile(file))
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle("${article.title} · 第 ${segment.segmentIndex} 段")
-                        .setDisplayTitle("${article.title} · 第 ${segment.segmentIndex} 段")
-                        .setSubtitle("第 ${segment.segmentIndex} 段")
+                        .setTitle(article.title)
+                        .setDisplayTitle(article.title)
+                        .setSubtitle("第 ${segment.segmentIndex} 段$remainingText")
+                        .setDescription("第 ${segment.segmentIndex} 段$remainingText")
+                        .setArtworkUri(Uri.parse("android.resource://com.orbit.audio/drawable/ic_notification_large"))
                         .setArtist("Orbit Audio")
                         .setAlbumTitle("Orbit Audio")
                         .setIsPlayable(true)
