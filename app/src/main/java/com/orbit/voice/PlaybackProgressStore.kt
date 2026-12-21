@@ -42,28 +42,32 @@ class PlaybackProgressStore(
     suspend fun get(audioItemId: String): PlaybackProgressEntity? = dao.get(audioItemId)
 
     suspend fun getMostRecentRestorable(): RestorablePlaybackProgress? {
-        val saved = dao.getMostRecent() ?: return null
-        val article = repository.getItem(saved.audioItemId) ?: return null
-        val segments = repository.getSegments(saved.audioItemId)
-            .filter { it.status == AudioSegmentStatus.COMPLETED }
-            .sortedBy { it.segmentIndex }
-        if (segments.isEmpty()) return null
+        // Try newest first, but skip deleted or unplayable articles so an
+        // older valid article can still be offered instead of an error card.
+        for (saved in dao.getAll().sortedByDescending { it.updatedAt }) {
+            val article = repository.getItem(saved.audioItemId) ?: continue
+            val segments = repository.getSegments(saved.audioItemId)
+                .filter { it.status == AudioSegmentStatus.COMPLETED }
+                .sortedBy { it.segmentIndex }
+            if (segments.isEmpty()) continue
 
-        val exact = segments.firstOrNull { it.segmentIndex == saved.segmentIndex }
-            ?.takeIf { repository.resolvePlayableFile(it) != null }
-        val target = exact ?: segments
-            .filter { repository.resolvePlayableFile(it) != null }
-            .minByOrNull { kotlin.math.abs(it.segmentIndex - saved.segmentIndex) }
-            ?: return null
+            val exact = segments.firstOrNull { it.segmentIndex == saved.segmentIndex }
+                ?.takeIf { repository.resolvePlayableFile(it) != null }
+            val target = exact ?: segments
+                .filter { repository.resolvePlayableFile(it) != null }
+                .minByOrNull { kotlin.math.abs(it.segmentIndex - saved.segmentIndex) }
+                ?: continue
 
-        // If the saved segment vanished, resume at the nearest surviving segment
-        // from its beginning rather than applying an unrelated old offset.
-        val normalized = if (target.segmentIndex == saved.segmentIndex) {
-            saved
-        } else {
-            saved.copy(segmentIndex = target.segmentIndex, positionMs = 0L, wasPlaying = false)
+            // If the saved segment vanished, resume at the nearest surviving segment
+            // from its beginning rather than applying an unrelated old offset.
+            val normalized = if (target.segmentIndex == saved.segmentIndex) {
+                saved
+            } else {
+                saved.copy(segmentIndex = target.segmentIndex, positionMs = 0L, wasPlaying = false)
+            }
+            return RestorablePlaybackProgress(normalized, article, target)
         }
-        return RestorablePlaybackProgress(normalized, article, target)
+        return null
     }
 
     suspend fun delete(audioItemId: String) {

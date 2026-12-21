@@ -142,7 +142,7 @@ class PlaybackController(
         withController { it.setPlaybackParameters(PlaybackParameters(speed)) }
     }
 
-    suspend fun restore(progress: RestorablePlaybackProgress): Boolean {
+    suspend fun restore(progress: RestorablePlaybackProgress, playWhenReady: Boolean = false): Boolean {
         val queue = withContext(Dispatchers.IO) {
             queueFactory.buildArticleQueue(
                 progress.article.id,
@@ -160,7 +160,7 @@ class PlaybackController(
             controller.setMediaItems(queue.items, index, progress.progress.positionMs)
             controller.setPlaybackParameters(PlaybackParameters(progress.progress.playbackSpeed))
             controller.prepare()
-            controller.pause()
+            if (playWhenReady) controller.play() else controller.pause()
             true
         }
     }

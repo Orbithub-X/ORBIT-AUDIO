@@ -224,6 +224,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     val sleepTimerState by SleepTimer.state.collectAsState()
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
+    var continueProgress by remember { mutableStateOf<RestorablePlaybackProgress?>(null) }
     var deleteTarget by remember { mutableStateOf<AudioItemEntity?>(null) }
     var editSegment by remember { mutableStateOf<AudioSegmentEntity?>(null) }
     var editSegmentText by remember { mutableStateOf("") }
@@ -354,6 +355,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
             withContext(Dispatchers.IO) { audioRepository.reconcile() }
         }?.invokeOnCompletion { error ->
             if (error != null && error !is CancellationException) operationController.updateStatus("音频库检查未能完成：${error.message}")
+        }
+    }
+    LaunchedEffect(screen, audioItems) {
+        if (screen == OrbitScreen.LIBRARY) {
+            val store = PlaybackProgressStore(AudioDatabase.getInstance(context), audioRepository)
+            continueProgress = withContext(Dispatchers.IO) { store.getMostRecentRestorable() }
         }
     }
     LaunchedEffect(activeContentId) {
@@ -876,6 +883,39 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 }
 
                 OrbitScreen.LIBRARY -> {
+                    val continueModel = continueProgress?.let { saved ->
+                        ContinueListeningRules.build(
+                            item = audioItems.firstOrNull { it.id == saved.article.id },
+                            segmentIndex = saved.progress.segmentIndex,
+                            positionMs = saved.progress.positionMs,
+                            segmentDurationMs = saved.segment.durationMs
+                        )
+                    }
+                    if (continueModel != null) {
+                        ContinueListeningCard(
+                            model = continueModel,
+                            enabled = mediaController != null,
+                            onContinue = {
+                                val saved = continueProgress ?: return@ContinueListeningCard
+                                scope.launch {
+                                    val currentArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
+                                    val started = if (currentArticleId == saved.article.id) {
+                                        playbackController.play()
+                                        true
+                                    } else {
+                                        playbackController.restore(saved, playWhenReady = true)
+                                    }
+                                    if (started) {
+                                        selectedItemId = saved.article.id
+                                        playerOpen = true
+                                    } else {
+                                        continueProgress = null
+                                        status = "上次的音频已不可用，继续播放卡已隐藏"
+                                    }
+                                }
+                            }
+                        )
+                    }
                     if (audioItems.isEmpty()) {
                         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(16.dp)) { Text("这里还没有音频。在朗读页粘贴一篇文章并点击「开始生成」，生成成功的分段会自动保存在这里。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         GradientPrimaryButton(onClick = { screen = OrbitScreen.GENERATE }, text = "创建第一篇朗读")
