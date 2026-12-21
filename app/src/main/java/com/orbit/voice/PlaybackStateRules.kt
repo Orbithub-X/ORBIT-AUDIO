@@ -33,6 +33,49 @@ object PlaybackStateRules {
 
     fun isSupportedSpeed(speed: Float): Boolean =
         supportedSpeeds.any { it == speed }
+
+    data class SeekTarget(val mediaItemIndex: Int, val positionMs: Long)
+
+    /**
+     * Resolve a relative seek across the queued (completed) segments only.
+     * Unknown durations stop cross segment movement instead of guessing, and
+     * the first and last queued segments clamp at their boundaries.
+     */
+    fun relativeSeekTarget(
+        currentIndex: Int,
+        currentPositionMs: Long,
+        durationsMs: List<Long?>,
+        deltaMs: Long
+    ): SeekTarget? {
+        if (durationsMs.isEmpty() || currentIndex !in durationsMs.indices || deltaMs == 0L) return null
+        var index = currentIndex
+        var position = currentPositionMs.coerceAtLeast(0L)
+        var remaining = deltaMs
+        if (remaining > 0L) {
+            while (true) {
+                val duration = durationsMs[index]?.takeIf { it >= 0L }
+                    ?: return SeekTarget(index, position + remaining)
+                val available = (duration - position).coerceAtLeast(0L)
+                if (remaining < available) return SeekTarget(index, position + remaining)
+                if (index == durationsMs.lastIndex) return SeekTarget(index, duration)
+                remaining -= available
+                index++
+                position = 0L
+                if (remaining == 0L) return SeekTarget(index, 0L)
+            }
+        }
+        remaining = -remaining
+        while (true) {
+            if (remaining <= position) return SeekTarget(index, position - remaining)
+            if (index == 0) return SeekTarget(0, 0L)
+            remaining -= position
+            index--
+            val duration = durationsMs[index]?.takeIf { it >= 0L }
+                ?: return SeekTarget(index, 0L)
+            position = duration
+            if (remaining == 0L) return SeekTarget(index, position)
+        }
+    }
 }
 
 object PlaybackCoordinator {

@@ -110,6 +110,23 @@ class PlaybackController(
     fun pause() = withController { it.pause() }
     fun stop() = withController { it.stop() }
     fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0L)) }
+    fun seekBy(deltaMs: Long) = withController { controller ->
+        val timeline = controller.currentTimeline
+        val window = androidx.media3.common.Timeline.Window()
+        val durations = (0 until controller.mediaItemCount).map { index ->
+            if (timeline.isEmpty) null else PlaybackStateRules.normalizedDurationMs(
+                timeline.getWindow(index, window).durationMs,
+                androidx.media3.common.C.TIME_UNSET
+            )
+        }
+        val target = PlaybackStateRules.relativeSeekTarget(
+            currentIndex = controller.currentMediaItemIndex,
+            currentPositionMs = controller.currentPosition,
+            durationsMs = durations,
+            deltaMs = deltaMs
+        ) ?: return@withController
+        controller.seekTo(target.mediaItemIndex, target.positionMs)
+    }
     fun seekToNext() = withController { it.seekToNextMediaItem() }
     fun seekToPrevious() = withController { it.seekToPreviousMediaItem() }
     fun clearQueue() = withController { it.stop(); it.clearMediaItems() }

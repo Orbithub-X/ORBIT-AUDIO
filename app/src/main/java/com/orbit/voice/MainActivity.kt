@@ -583,6 +583,8 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                 }
                             },
                             onOpen = { playerOpen = true },
+                            onSeekBack = { playbackController.seekBy(-15_000L) },
+                            onSeekForward = { playbackController.seekBy(15_000L) },
                             sleepTimerLabel = sleepTimerState.label(),
                             sleepTimerActive = sleepTimerState.isActive,
                             onSleepTimer = { sleepTimerDialogOpen = true }
@@ -1702,6 +1704,8 @@ private fun MiniPlayerBar(
     isPlaying: Boolean,
     onToggle: () -> Unit,
     onOpen: () -> Unit,
+    onSeekBack: () -> Unit = {},
+    onSeekForward: () -> Unit = {},
     sleepTimerLabel: String = "睡眠定时",
     sleepTimerActive: Boolean = false,
     onSleepTimer: () -> Unit = {}
@@ -1721,6 +1725,12 @@ private fun MiniPlayerBar(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
                 )
+            }
+            TextButton(onClick = onSeekBack, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("-15秒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            TextButton(onClick = onSeekForward, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("+15秒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             TextButton(onClick = onSleepTimer) {
                 Text(
@@ -1910,7 +1920,10 @@ private fun FullPlayerPage(
                 IconButton(enabled = controllerConnected, onClick = { playbackController.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "上一段", tint = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f), modifier = Modifier.size(36.dp))
                 }
-                Spacer(Modifier.width(24.dp))
+                TextButton(enabled = controllerConnected, onClick = { playbackController.seekBy(-15_000L) }) {
+                    Text("-15秒", color = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f))
+                }
+                Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White.copy(alpha = if (controllerConnected) 1f else 0.45f)).clickable(enabled = controllerConnected) {
                     if (snapshot.isPlaying) playbackController.pause() else {
                         if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
@@ -1919,7 +1932,10 @@ private fun FullPlayerPage(
                 }, contentAlignment = Alignment.Center) {
                     Icon(if (snapshot.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (snapshot.isPlaying) "暂停" else "继续播放", tint = OrbitColors.navy800, modifier = Modifier.size(40.dp))
                 }
-                Spacer(Modifier.width(24.dp))
+                Spacer(Modifier.width(8.dp))
+                TextButton(enabled = controllerConnected, onClick = { playbackController.seekBy(15_000L) }) {
+                    Text("+15秒", color = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f))
+                }
                 IconButton(enabled = controllerConnected, onClick = { playbackController.seekToNext() }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "下一段", tint = Color.White.copy(alpha = if (controllerConnected) 1f else 0.35f), modifier = Modifier.size(36.dp))
                 }

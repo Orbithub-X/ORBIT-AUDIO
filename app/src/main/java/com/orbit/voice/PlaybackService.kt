@@ -79,13 +79,11 @@ class PlaybackService : MediaSessionService() {
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
-            // A seek within the same item is the only discontinuity that should
-            // checkpoint the requested destination directly. Media transitions
-            // and automatic queue movement are handled by onMediaItemTransition.
+            // Checkpoint the requested destination for same segment and
+            // cross segment seeks alike. Automatic queue movement is handled
+            // by onMediaItemTransition.
             if (reason != Player.DISCONTINUITY_REASON_SEEK) return
-            val oldMediaId = oldPosition.mediaItem?.mediaId ?: return
             val newMediaId = newPosition.mediaItem?.mediaId ?: return
-            if (oldMediaId != newMediaId) return
             val articleId = PlaybackStateRules.articleIdFromMediaId(newMediaId) ?: return
             val segmentIndex = newMediaId.substringAfterLast('|').toIntOrNull() ?: return
             if (segmentIndex <= 0) return
