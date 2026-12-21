@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,7 +86,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS, PLAYER }
+private enum class OrbitScreen { GENERATE, LIBRARY, DETAIL, SETTINGS }
 
 @Composable
 private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
@@ -96,8 +97,22 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
     val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
 
-    var screen by remember { mutableStateOf(if (openPlayerRequest > 0) OrbitScreen.PLAYER else OrbitScreen.GENERATE) }
-    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0) screen = OrbitScreen.PLAYER }
+    var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
+    var playerOpen by remember { mutableStateOf(openPlayerRequest > 0) }
+    var playerComposed by remember { mutableStateOf(openPlayerRequest > 0) }
+    val playerProgress = remember { Animatable(if (openPlayerRequest > 0) 1f else 0f) }
+    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0) playerOpen = true }
+    LaunchedEffect(playerOpen) {
+        if (playerOpen) {
+            playerComposed = true
+            playerProgress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 260f))
+        } else if (playerComposed) {
+            playerProgress.animateTo(0f, spring(dampingRatio = 0.95f, stiffness = 320f))
+            playerComposed = false
+        }
+    }
+    BackHandler(enabled = playerOpen) { playerOpen = false }
+    BackHandler(enabled = !playerOpen && screen == OrbitScreen.DETAIL) { screen = OrbitScreen.LIBRARY }
     var selectedItemId by remember { mutableStateOf<String?>(null) }
     val selectedSegmentsFlow = remember(selectedItemId) {
         audioRepository.observeSegments(selectedItemId.orEmpty())
@@ -399,11 +414,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
 
     OrbitTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 Column {
-                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL && screen != OrbitScreen.PLAYER) {
+                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL) {
                         val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
                         MiniPlayerBar(
                             title = audioItems.firstOrNull { it.id == playingArticleId }?.title ?: "正在播放",
@@ -414,19 +430,14 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                     playbackController.play()
                                 }
                             },
-                            onOpen = {
-                                if (playingArticleId != null) {
-                                    selectedItemId = playingArticleId
-                                    screen = OrbitScreen.PLAYER
-                                }
-                            }
+                            onOpen = { playerOpen = true }
                         )
                     }
-                    if (screen != OrbitScreen.PLAYER) NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
                             onClick = { screen = OrbitScreen.GENERATE },
-                            icon = { Box((if (screen == OrbitScreen.GENERATE) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") } },
+                            icon = { Box((if (screen == OrbitScreen.GENERATE) Modifier.background(selectedGradient(), MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.MenuBook, contentDescription = "朗读") } },
                             label = { Text("朗读") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -439,7 +450,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL,
                             onClick = { screen = OrbitScreen.LIBRARY },
-                            icon = { Box((if (screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") } },
+                            icon = { Box((if (screen == OrbitScreen.LIBRARY || screen == OrbitScreen.DETAIL) Modifier.background(selectedGradient(), MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.LibraryMusic, contentDescription = "音频库") } },
                             label = { Text("音频库") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -452,7 +463,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.SETTINGS,
                             onClick = { screen = OrbitScreen.SETTINGS },
-                            icon = { Box((if (screen == OrbitScreen.SETTINGS) Modifier.background(OrbitGradients.selected, MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.Settings, contentDescription = "设置") } },
+                            icon = { Box((if (screen == OrbitScreen.SETTINGS) Modifier.background(selectedGradient(), MaterialTheme.shapes.extraLarge) else Modifier).padding(horizontal = 16.dp, vertical = 4.dp)) { Icon(Icons.Filled.Settings, contentDescription = "设置") } },
                             label = { Text("设置") },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -466,18 +477,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                 }
             }
         ) { innerPadding ->
-        if (screen == OrbitScreen.PLAYER) {
-            val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
-            val playingItem = audioItems.firstOrNull { it.id == (playingArticleId ?: selectedItemId) } ?: selectedItem
-            FullPlayerPage(
-                title = playingItem?.title ?: "正在播放",
-                subtitle = playingItem?.let { "${it.completedSegments}/${it.totalSegments} 段" } ?: "",
-                playbackController = playbackController,
-                controllerConnected = mediaController != null,
-                snapshot = playbackSnapshot,
-                onBack = { screen = if (selectedItemId != null) OrbitScreen.DETAIL else OrbitScreen.LIBRARY }
-            )
-        } else {
+        run {
             val pageAlpha = remember { Animatable(1f) }
             val pageOffset = remember { Animatable(0f) }
             LaunchedEffect(screen) {
@@ -491,10 +491,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (playbackSnapshot.mediaId != null) {
-                    SmallPlaybackStatusIcon(isPlaying = playbackSnapshot.isPlaying, onClick = {
-                        PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)?.let { selectedItemId = it }
-                        screen = OrbitScreen.PLAYER
-                    })
+                    SmallPlaybackStatusIcon(isPlaying = playbackSnapshot.isPlaying, onClick = { playerOpen = true })
                 }
                 when (screen) {
                     OrbitScreen.GENERATE -> Column {
@@ -504,7 +501,6 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                     OrbitScreen.LIBRARY -> Text("音频库", style = MaterialTheme.typography.headlineMedium)
                     OrbitScreen.SETTINGS -> Text("设置", style = MaterialTheme.typography.headlineMedium)
                     OrbitScreen.DETAIL -> TextButton(onClick = { screen = OrbitScreen.LIBRARY }) { Text("返回音频库") }
-                    OrbitScreen.PLAYER -> {}
                 }
             }
 
@@ -656,7 +652,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                             }
                         ) { Text("取消生成") }
                     }
-                    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(OrbitGradients.selected).padding(16.dp)) {
+                    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(selectedGradient()).padding(16.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(if (busy) "正在为你生成" else "生成状态", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text(if (busy) operationStatus.ifBlank { "正在生成…" } else operationStatus.ifBlank { "粘贴文章后开始生成，已完成分段会立即保存。" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -731,12 +727,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                                         playbackController.playArticle(selectedItem.id)
                                     }.getOrDefault(false)
                                     playbackStatus = if (started) "正在连续播放全文" else "没有可播放的有效分段"
-                                    if (started) screen = OrbitScreen.PLAYER
+                                    if (started) playerOpen = true
                                 }
                             }
                         ) { Text("播放全文") }
                         if (playbackSnapshot.mediaId != null) {
-                            OutlinedButton(onClick = { screen = OrbitScreen.PLAYER }) { Text("打开播放页") }
+                            OutlinedButton(onClick = { playerOpen = true }) { Text("打开播放页") }
                         }
                         run {
                             val done = selectedSegments.count { it.status == AudioSegmentStatus.COMPLETED }
@@ -936,7 +932,6 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
                         ) { Text("删除这篇音频") }
                     }
                 }
-                OrbitScreen.PLAYER -> {}
                 OrbitScreen.SETTINGS -> {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingsGroupTitle("常用")
@@ -1095,6 +1090,29 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0) {
             }
         }
         }
+        if (playerComposed) {
+            val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
+            val playingItem = audioItems.firstOrNull { it.id == (playingArticleId ?: selectedItemId) } ?: selectedItem
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val slidePx = constraints.maxHeight.toFloat()
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = playerProgress.value
+                        translationY = (1f - playerProgress.value) * slidePx
+                    }
+                ) {
+                    FullPlayerPage(
+                        title = playingItem?.title ?: "正在播放",
+                        subtitle = playingItem?.let { "${it.completedSegments}/${it.totalSegments} 段" } ?: "",
+                        playbackController = playbackController,
+                        controllerConnected = mediaController != null,
+                        snapshot = playbackSnapshot,
+                        onBack = { playerOpen = false }
+                    )
+                }
+            }
+        }
+        }
     }
 
     if (editSegment != null) {
@@ -1183,7 +1201,7 @@ private fun SettingsGroupTitle(title: String) {
 
 @Composable
 private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String, modifier: Modifier = Modifier, highlighted: Boolean = enabled) {
-    Box(modifier.clip(MaterialTheme.shapes.extraLarge).background(if (highlighted) OrbitGradients.brand else OrbitGradients.selected)) {
+    Box(modifier.clip(MaterialTheme.shapes.extraLarge).background(if (highlighted) OrbitGradients.brand else selectedGradient())) {
         Button(enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text(text) }
     }
 }
@@ -1192,7 +1210,7 @@ private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, 
 private fun MiniPlayerBar(title: String, isPlaying: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Row(
-            Modifier.fillMaxWidth().background(OrbitGradients.selected).heightIn(min = 56.dp).clickable { onOpen() }
+            Modifier.fillMaxWidth().background(selectedGradient()).heightIn(min = 56.dp).clickable { onOpen() }
                 .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
             verticalAlignment = Alignment.CenterVertically
         ) {

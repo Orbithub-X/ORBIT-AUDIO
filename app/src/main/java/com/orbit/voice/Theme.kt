@@ -38,6 +38,7 @@ object OrbitGradients {
     val brand = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF6A7FC4)))
     val brandDark = Brush.horizontalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F), Color(0xFF3E7CB1), Color(0xFF93A5D9)))
     val selected = Brush.horizontalGradient(listOf(Color(0xFFEDF3F9), Color(0xFFE3ECF5), Color(0xFFE8EBF6)))
+    val selectedDark = Brush.horizontalGradient(listOf(Color(0xFF1D3560), Color(0xFF243A5E), Color(0xFF2C3E66)))
     val player = Brush.verticalGradient(listOf(Color(0xFF16294D), Color(0xFF1D3560), Color(0xFF2C5A8F)))
 }
 
@@ -167,3 +168,7 @@ fun OrbitTheme(
         content = content
     )
 }
+
+@Composable
+fun selectedGradient(): Brush =
+    if (isSystemInDarkTheme()) OrbitGradients.selectedDark else OrbitGradients.selected
