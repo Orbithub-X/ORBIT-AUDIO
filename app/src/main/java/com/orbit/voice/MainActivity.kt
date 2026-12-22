@@ -1121,7 +1121,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                         TextButton(
                                             onClick = { deleteTarget = item },
                                             enabled = !busy && mediaController != null,
-                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
                                             modifier = Modifier.heightIn(min = OrbitSpacing.minTouchTarget)
                                         ) { Text("删除", style = MaterialTheme.typography.bodySmall) }
                                         }
