@@ -1004,16 +1004,33 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (item.pinnedAt != null) {
+                                            Text("已置顶", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
                                     Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("分段：${item.completedSegments}/${item.totalSegments} · ${statusLabel(item.status)}", color = if (item.status == AudioItemStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("点按查看分段", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching { audioRepository.setPinned(item.id, item.pinnedAt == null) }
+                                                        .onSuccess { status = if (item.pinnedAt == null) "已置顶，会排在音频库最前面" else "已取消置顶" }
+                                                        .onFailure { status = "置顶操作失败，请重试" }
+                                                }
+                                            },
+                                            enabled = !busy
+                                        ) { Text(if (item.pinnedAt == null) "置顶" else "取消置顶") }
                                         TextButton(
                                             onClick = { deleteTarget = item },
                                             enabled = !busy && mediaController != null,
                                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                                         ) { Text("删除") }
+                                        }
                                     }
                                 }
                             }

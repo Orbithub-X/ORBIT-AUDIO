@@ -49,7 +49,8 @@ data class AudioItemEntity(
     val updatedAt: Long,
     val status: String,
     val totalSegments: Int,
-    val completedSegments: Int
+    val completedSegments: Int,
+    val pinnedAt: Long? = null
 )
 
 @Entity(

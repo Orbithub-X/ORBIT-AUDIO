@@ -25,6 +25,10 @@ class AudioRepository(
         return dao.observeSearchItems(pattern)
     }
 
+    suspend fun setPinned(audioItemId: String, pinned: Boolean) {
+        dao.setPinnedAt(audioItemId, if (pinned) System.currentTimeMillis() else null)
+    }
+
     fun observeSegments(audioItemId: String): Flow<List<AudioSegmentEntity>> =
         dao.observeSegments(audioItemId)
 

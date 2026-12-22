@@ -24,11 +24,20 @@ interface AudioDao {
     @Query("SELECT * FROM audio_items WHERE id = :id LIMIT 1")
     suspend fun getItem(id: String): AudioItemEntity?
 
-    @Query("SELECT * FROM audio_items ORDER BY updatedAt DESC, createdAt DESC")
+    @Query(
+        "SELECT * FROM audio_items ORDER BY (pinnedAt IS NULL) ASC, pinnedAt DESC, " +
+            "updatedAt DESC, createdAt DESC"
+    )
     suspend fun getAllItems(): List<AudioItemEntity>
 
-    @Query("SELECT * FROM audio_items ORDER BY updatedAt DESC, createdAt DESC")
+    @Query(
+        "SELECT * FROM audio_items ORDER BY (pinnedAt IS NULL) ASC, pinnedAt DESC, " +
+            "updatedAt DESC, createdAt DESC"
+    )
     fun observeItems(): Flow<List<AudioItemEntity>>
+
+    @Query("UPDATE audio_items SET pinnedAt = :pinnedAt WHERE id = :id")
+    suspend fun setPinnedAt(id: String, pinnedAt: Long?)
 
     @Query(
         "SELECT DISTINCT i.* FROM audio_items i " +
@@ -37,7 +46,7 @@ interface AudioDao {
             "OR s.segmentTitle LIKE :pattern ESCAPE '\\' " +
             "OR s.segmentSummary LIKE :pattern ESCAPE '\\' " +
             "OR s.segmentText LIKE :pattern ESCAPE '\\' " +
-            "ORDER BY i.updatedAt DESC, i.createdAt DESC"
+            "ORDER BY (i.pinnedAt IS NULL) ASC, i.pinnedAt DESC, i.updatedAt DESC, i.createdAt DESC"
     )
     fun observeSearchItems(pattern: String): Flow<List<AudioItemEntity>>
 
@@ -74,7 +83,7 @@ interface AudioDao {
 
 @Database(
     entities = [AudioItemEntity::class, AudioSegmentEntity::class, PlaybackProgressEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class AudioDatabase : RoomDatabase() {
@@ -165,6 +174,18 @@ abstract class AudioDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 6 adds the pin timestamp. Existing articles stay unpinned
+         * (NULL) and keep their rows, segments and playback progress.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE audio_items ADD COLUMN pinnedAt INTEGER"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AudioDatabase? = null
 
@@ -177,7 +198,7 @@ abstract class AudioDatabase : RoomDatabase() {
 
         fun newDatabase(context: Context, databaseName: String): AudioDatabase =
             Room.databaseBuilder(context, AudioDatabase::class.java, databaseName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }
