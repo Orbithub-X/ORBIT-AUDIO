@@ -30,6 +30,17 @@ interface AudioDao {
     @Query("SELECT * FROM audio_items ORDER BY updatedAt DESC, createdAt DESC")
     fun observeItems(): Flow<List<AudioItemEntity>>
 
+    @Query(
+        "SELECT DISTINCT i.* FROM audio_items i " +
+            "LEFT JOIN audio_segments s ON s.audioItemId = i.id " +
+            "WHERE i.title LIKE :pattern ESCAPE '\\' " +
+            "OR s.segmentTitle LIKE :pattern ESCAPE '\\' " +
+            "OR s.segmentSummary LIKE :pattern ESCAPE '\\' " +
+            "OR s.segmentText LIKE :pattern ESCAPE '\\' " +
+            "ORDER BY i.updatedAt DESC, i.createdAt DESC"
+    )
+    fun observeSearchItems(pattern: String): Flow<List<AudioItemEntity>>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSegment(segment: AudioSegmentEntity)
 
