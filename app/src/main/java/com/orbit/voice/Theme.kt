@@ -23,6 +23,9 @@ object OrbitSpacing {
     val section = 24.dp
     val item = 12.dp
     val compact = 8.dp
+    val card = 16.dp
+    val rowVertical = 12.dp
+    val divider = 1.dp
     val minTouchTarget = 48.dp
 }
 
@@ -117,13 +120,15 @@ private val OrbitTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 28.sp,
-        lineHeight = 32.sp
+        lineHeight = 34.sp,
+        letterSpacing = (-0.5).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
-        lineHeight = 28.sp
+        lineHeight = 28.sp,
+        letterSpacing = (-0.25).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -149,6 +154,24 @@ private val OrbitTypography = Typography(
         fontSize = 13.sp,
         lineHeight = 20.sp
     ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp
+    ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
@@ -161,7 +184,8 @@ private val OrbitShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(6.dp),
     medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(12.dp)
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable

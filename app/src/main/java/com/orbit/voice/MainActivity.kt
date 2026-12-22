@@ -33,6 +33,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -705,7 +715,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             onSleepTimer = { sleepTimerDialogOpen = true }
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         NavigationBarItem(
                             selected = screen == OrbitScreen.GENERATE,
@@ -784,13 +794,13 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             Text("语音服务尚未验证", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = { screen = OrbitScreen.SETTINGS }) { Text("去设置") }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                     clipboardCandidate?.let { candidate ->
-                        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(selectedGradient()).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(16.dp)) {
+                        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large).padding(OrbitSpacing.card)) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("检测到剪贴板长文本，约 ${candidate.length} 字", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Text("只在本机读取，不会自动上传。点填入后才会进入朗读页，也不会自动生成。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text("检测到剪贴板长文本，约 ${candidate.length} 字", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text("只在本机读取，不会自动上传。点填入后才会进入朗读页，也不会自动生成。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         article = if (article.isBlank()) candidate else ShareImport.appendSharedText(article, candidate)
@@ -838,7 +848,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             contentDescription = if (showAdvancedGeneration) "收起" else "展开"
                         )
                     }
-                    if (showAdvancedGeneration) {
+                    AnimatedVisibility(
+                        visible = showAdvancedGeneration,
+                        enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = 300f)) + fadeIn(),
+                        exit = shrinkVertically(spring(dampingRatio = 0.95f, stiffness = 320f)) + fadeOut()
+                    ) {
+                      Column(verticalArrangement = Arrangement.spacedBy(OrbitSpacing.compact)) {
                         Text("每段目标时长", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(3, 5, 8).forEach { minutes ->
@@ -852,6 +867,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         }
                         Text("按段落和句子自然分段，内部请求自动控制在安全长度。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GradientPrimaryButton(modifier = Modifier.weight(1f),
@@ -994,10 +1010,13 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         actionLabel = if (generationFailed) "去音频库重试失败分段" else null,
                         onAction = if (generationFailed) ({ screen = OrbitScreen.LIBRARY }) else null
                     )
-                    if (busy) {
-                        Box(Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.28f))) {
-                            Box(Modifier.fillMaxWidth(if (operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f).fillMaxHeight().clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.primary))
-                        }
+                    val generationFraction by animateFloatAsState(
+                        targetValue = if (busy && operationTotalProgress > 0) operationProgress.toFloat() / operationTotalProgress else 0f,
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 220f),
+                        label = "generationProgress"
+                    )
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = if (busy) 0.28f else 0.12f))) {
+                        Box(Modifier.fillMaxWidth(generationFraction.coerceIn(0f, 1f)).fillMaxHeight().clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.primary))
                     }
                     Text(
                         "每段完成立即保存到本地，退出应用不会丢失。",
@@ -1330,7 +1349,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(
                                                 enabled = segment.status == AudioSegmentStatus.COMPLETED,
-                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
                                                 onClick = {
                                                     scope.launch {
                                                         val started = runCatching {
@@ -1484,7 +1503,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("常用")
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget),
@@ -1526,7 +1545,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             Text("已开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("数据")
                     Row(Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -1543,7 +1562,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             enabled = !busy && !transferBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
                             onClick = { exportLauncher.launch("orbit-audio-data.zip") }
                         ) { Text(if (transferBusy) "处理中…" else "导出全部数据") }
                         OutlinedButton(
@@ -1553,7 +1572,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         ) { Text("导入数据包") }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("分段标题")
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget),
@@ -1580,7 +1599,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("语音服务")
                     OutlinedTextField(
                         value = serverUrl,
@@ -1659,7 +1678,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         }) { Text("验证并保存配置") }
                         Text(if (authenticated) "已验证" else "未验证", modifier = Modifier.padding(top = 12.dp), color = if (authenticated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("关于")
                     Row(Modifier.fillMaxWidth().heightIn(min = OrbitSpacing.minTouchTarget), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -1668,7 +1687,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         }
                         Text("版本 $appVersion", style = MaterialTheme.typography.bodyMedium)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsGroupTitle("危险操作")
                     Text(
                         "以下操作不可撤销，与常用设置分开。清除配置不会删除已保存的音频。",
@@ -1995,8 +2014,8 @@ private fun OrbitStatusPanel(
         OrbitStatusKind.EMPTY, OrbitStatusKind.INFO -> MaterialTheme.colorScheme.outlineVariant
     }
     Box(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(container)
-            .border(1.dp, border, MaterialTheme.shapes.large).padding(16.dp)
+        Modifier.fillMaxWidth().animateContentSize(spring(dampingRatio = 0.9f, stiffness = 300f)).clip(MaterialTheme.shapes.large).background(container)
+            .border(1.dp, border, MaterialTheme.shapes.large).padding(OrbitSpacing.card)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2059,19 +2078,122 @@ private fun SettingsGroupTitle(title: String) {
 }
 
 
+
+/** Spring press feedback shared by primary controls. */
+@Composable
+private fun Modifier.pressSpring(interactionSource: MutableInteractionSource): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = PolishRules.pressScale(pressed),
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "pressScale"
+    )
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/**
+ * Shared progress slider. The thumb and track grow while dragging so the
+ * finger target is obvious, and the caller shows the drag position time.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OrbitProgressSlider(
+    value: Float,
+    dragging: Boolean,
+    enabled: Boolean,
+    thumbColor: Color,
+    activeColor: Color,
+    inactiveColor: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    val thumbSize by animateDpAsState(
+        targetValue = PolishRules.thumbSizeDp(dragging).dp,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "sliderThumb"
+    )
+    val trackHeight by animateDpAsState(
+        targetValue = PolishRules.trackHeightDp(dragging).dp,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "sliderTrack"
+    )
+    Slider(
+        modifier = Modifier.fillMaxWidth().height(36.dp),
+        thumb = {
+            Box(Modifier.size(thumbSize).clip(CircleShape).background(if (enabled) thumbColor else thumbColor.copy(alpha = 0.4f)))
+        },
+        track = { sliderState ->
+            val fraction = ((sliderState.value - sliderState.valueRange.start) /
+                (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
+            Box(
+                Modifier.fillMaxWidth().height(trackHeight).clip(CircleShape)
+                    .background(inactiveColor)
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape)
+                        .background(if (enabled) activeColor else activeColor.copy(alpha = 0.4f))
+                )
+            }
+        },
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled,
+        colors = SliderDefaults.colors(
+            thumbColor = thumbColor,
+            activeTrackColor = activeColor,
+            inactiveTrackColor = inactiveColor,
+            disabledThumbColor = thumbColor.copy(alpha = 0.4f),
+            disabledActiveTrackColor = activeColor.copy(alpha = 0.4f),
+            disabledInactiveTrackColor = inactiveColor.copy(alpha = 0.5f)
+        )
+    )
+}
+
+/** Wave bars move only while audio is really playing; paused bars rest low. */
+@Composable
+private fun OrbitWaveBars(isPlaying: Boolean) {
+    val transition = rememberInfiniteTransition(label = "waveBars")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "wavePhase"
+    )
+    Row(
+        Modifier.fillMaxWidth().height(92.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(36, 64, 92, 64, 44).forEachIndexed { index, baseHeight ->
+            val scale = PolishRules.waveBarScale(isPlaying, phase, index)
+            Box(
+                Modifier.padding(horizontal = 5.dp).width(10.dp)
+                    .height((baseHeight * scale).dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (isPlaying) 0.95f else 0.45f))
+            )
+        }
+    }
+}
+
 @Composable
 private fun GradientPrimaryButton(enabled: Boolean = true, onClick: () -> Unit, text: String, modifier: Modifier = Modifier, highlighted: Boolean = enabled) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
-        modifier.clip(MaterialTheme.shapes.extraLarge)
+        modifier.pressSpring(interactionSource).clip(MaterialTheme.shapes.extraLarge)
             .then(
                 when {
                     !enabled -> Modifier.background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), MaterialTheme.shapes.extraLarge)
                     highlighted -> Modifier.background(brandGradient())
-                    else -> Modifier.background(selectedGradient()).border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.extraLarge)
+                    else -> Modifier.background(MaterialTheme.colorScheme.primaryContainer).border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.extraLarge)
                 }
             )
     ) {
-        Button(enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))) { Text(text) }
+        Button(enabled = enabled, onClick = onClick, interactionSource = interactionSource, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, disabledContainerColor = Color.Transparent, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))) { Text(text) }
     }
 }
 
@@ -2092,13 +2214,14 @@ private fun Seek15Button(
 ) {
     val label = if (forward) "快进15秒" else "快退15秒"
     val tint = contentColor.copy(alpha = if (enabled) 1f else 0.35f)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
+        modifier = Modifier.pressSpring(interactionSource)
             .size(width = if (compact) 52.dp else 56.dp, height = if (compact) 48.dp else 56.dp)
             .clip(MaterialTheme.shapes.large)
             .background(if (enabled) containerColor else containerColor.copy(alpha = 0.4f))
             .semantics(mergeDescendants = true) { contentDescription = label }
-            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button) { onClick() },
+            .clickable(interactionSource = interactionSource, indication = ripple(), enabled = enabled, onClickLabel = label, role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -2131,9 +2254,9 @@ private fun MiniPlayerBar(
 ) {
     Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, tonalElevation = 2.dp) {
         Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(thickness = OrbitSpacing.divider, color = MaterialTheme.colorScheme.outlineVariant)
         Row(
-            Modifier.fillMaxWidth().background(selectedGradient()).heightIn(min = 56.dp).clickable { onOpen() }
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).heightIn(min = 56.dp).clickable { onOpen() }
                 .padding(horizontal = OrbitSpacing.page, vertical = OrbitSpacing.compact),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2195,42 +2318,21 @@ private fun PlaybackControls(
             LaunchedEffect(progress, isDragging) {
                 if (!isDragging) sliderValue = progress
             }
-            Slider(
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-                thumb = {
-                    Box(
-                        Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-                    )
-                },
-                track = { sliderState ->
-                    val fraction = ((sliderState.value - sliderState.valueRange.start) /
-                        (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
-                    Box(
-                        Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Box(
-                            Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                    }
-                },
+            OrbitProgressSlider(
                 value = sliderValue,
-                onValueChange = { fraction ->
-                    sliderValue = fraction
-                    isDragging = true
-                },
-                onValueChangeFinished = {
-                    if (duration != null && duration > 0L) {
-                        playbackController.seekTo((sliderValue * duration).toLong())
-                    }
-                    isDragging = false
-                },
+                dragging = isDragging,
                 enabled = controllerConnected && duration != null && duration > 0L,
-                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = MaterialTheme.colorScheme.primaryContainer, disabledThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), disabledActiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), disabledInactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant)
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeColor = MaterialTheme.colorScheme.primary,
+                inactiveColor = MaterialTheme.colorScheme.primaryContainer,
+                onValueChange = { fraction -> sliderValue = fraction; isDragging = true },
+                onValueChangeFinished = {
+                    if (duration != null && duration > 0L) playbackController.seekTo(PolishRules.dragPositionMs(sliderValue, duration))
+                    isDragging = false
+                }
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatDuration(if (isDragging) PolishRules.dragPositionMs(sliderValue, duration) else snapshot.currentPositionMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("总时长 ${duration?.let { formatDuration(it) } ?: "--:--"} · 剩余 ${remaining?.let { formatDuration(it) } ?: "--:--"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -2261,7 +2363,8 @@ private fun PlaybackControls(
 
 @Composable
 private fun SmallPlaybackStatusIcon(isPlaying: Boolean, label: String, onClick: () -> Unit) {
-    Row(Modifier.clip(CircleShape).background(OrbitColors.navy800).border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(Modifier.pressSpring(interactionSource).clip(CircleShape).background(OrbitColors.navy800).border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape).clickable(interactionSource = interactionSource, indication = ripple()) { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
         Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
@@ -2301,34 +2404,25 @@ private fun FullPlayerPage(
                 Text(if (snapshot.isPlaying) "正在播放" else "已暂停", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(48.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                listOf(36, 64, 92, 64, 44).forEach { h ->
-                    Box(Modifier.padding(horizontal = 5.dp).width(10.dp).height(h.dp).clip(CircleShape).background(Color.White.copy(alpha = if (snapshot.isPlaying) 0.95f else 0.45f)))
-                }
-            }
+            OrbitWaveBars(isPlaying = snapshot.isPlaying)
             Spacer(Modifier.height(8.dp))
             Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) Text(subtitle, color = Color.White.copy(alpha = 0.84f), style = MaterialTheme.typography.bodyMedium)
-            Slider(
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-                thumb = { Box(Modifier.size(18.dp).clip(CircleShape).background(Color.White)) },
-                track = { sliderState ->
-                    val fraction = ((sliderState.value - sliderState.valueRange.start) / (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
-                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Color.White))
-                    }
-                },
+            OrbitProgressSlider(
                 value = sliderValue,
+                dragging = isDragging,
+                enabled = controllerConnected && duration != null && duration > 0L,
+                thumbColor = Color.White,
+                activeColor = Color.White,
+                inactiveColor = Color.White.copy(alpha = 0.3f),
                 onValueChange = { sliderValue = it; isDragging = true },
                 onValueChangeFinished = {
-                    if (duration != null && duration > 0L) playbackController.seekTo((sliderValue * duration).toLong())
+                    if (duration != null && duration > 0L) playbackController.seekTo(PolishRules.dragPositionMs(sliderValue, duration))
                     isDragging = false
-                },
-                enabled = controllerConnected && duration != null && duration > 0L,
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f), disabledThumbColor = Color.White.copy(alpha = 0.4f), disabledActiveTrackColor = Color.White.copy(alpha = 0.4f), disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f))
+                }
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(snapshot.currentPositionMs), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                Text(formatDuration(if (isDragging) PolishRules.dragPositionMs(sliderValue, duration) else snapshot.currentPositionMs), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
                 Text(duration?.let { formatDuration(it) } ?: "--:--", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -2337,7 +2431,8 @@ private fun FullPlayerPage(
                 }
                 Seek15Button(forward = false, enabled = controllerConnected, contentColor = Color.White, containerColor = Color.White.copy(alpha = 0.14f), onClick = { playbackController.seekBy(-15_000L) })
                 Spacer(Modifier.width(4.dp))
-                Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White.copy(alpha = if (controllerConnected) 1f else 0.45f)).clickable(enabled = controllerConnected) {
+                val playInteraction = remember { MutableInteractionSource() }
+                Box(Modifier.pressSpring(playInteraction).size(72.dp).clip(CircleShape).background(Color.White.copy(alpha = if (controllerConnected) 1f else 0.45f)).clickable(interactionSource = playInteraction, indication = ripple(), enabled = controllerConnected) {
                     if (snapshot.isPlaying) playbackController.pause() else {
                         if (snapshot.playbackState == Player.STATE_ENDED) playbackController.seekTo(0L)
                         playbackController.play()
@@ -2354,24 +2449,26 @@ private fun FullPlayerPage(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 PlaybackStateRules.supportedSpeeds.forEach { speed ->
                     val selected = kotlin.math.abs(snapshot.speed - speed) < 0.01f
+                    val chipInteraction = remember(speed) { MutableInteractionSource() }
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp).clip(MaterialTheme.shapes.extraLarge)
+                        modifier = Modifier.pressSpring(chipInteraction).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.extraLarge)
                             .background(if (selected) Color.White.copy(alpha = if (controllerConnected) 1f else 0.45f) else Color.White.copy(alpha = if (controllerConnected) 0.18f else 0.08f)).border(1.dp, Color.White.copy(alpha = if (selected) 0.55f else 0.28f), MaterialTheme.shapes.extraLarge)
                             .heightIn(min = OrbitSpacing.minTouchTarget)
-                            .clickable(enabled = controllerConnected) { playbackController.setPlaybackSpeed(speed) }
+                            .clickable(interactionSource = chipInteraction, indication = ripple(), enabled = controllerConnected) { playbackController.setPlaybackSpeed(speed) }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) { Text(PagePresentationRules.speedLabel(speed), color = (if (selected) OrbitColors.navy800 else Color.White).copy(alpha = if (controllerConnected) 1f else 0.5f), style = MaterialTheme.typography.bodyMedium) }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                val sleepInteraction = remember { MutableInteractionSource() }
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.clip(MaterialTheme.shapes.extraLarge)
+                    modifier = Modifier.pressSpring(sleepInteraction).clip(MaterialTheme.shapes.extraLarge)
                         .background(Color.White.copy(alpha = if (sleepTimerActive) 1f else 0.18f))
                         .border(1.dp, Color.White.copy(alpha = 0.35f), MaterialTheme.shapes.extraLarge)
                         .heightIn(min = OrbitSpacing.minTouchTarget)
-                        .clickable { onSleepTimer() }
+                        .clickable(interactionSource = sleepInteraction, indication = ripple()) { onSleepTimer() }
                         .padding(horizontal = 18.dp, vertical = 10.dp)
                 ) {
                     Text(
