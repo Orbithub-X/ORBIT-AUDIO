@@ -26,7 +26,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
@@ -151,21 +156,50 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
     var clipboardPromptEnabled by remember { mutableStateOf(prefs.getBoolean("clipboard_prompt_enabled", true)) }
     var screen by remember { mutableStateOf(OrbitScreen.GENERATE) }
-    var playerOpen by remember { mutableStateOf(openPlayerRequest > 0) }
-    var playerComposed by remember { mutableStateOf(openPlayerRequest > 0) }
-    val playerProgress = remember { Animatable(if (openPlayerRequest > 0) 1f else 0f) }
-    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0) playerOpen = true }
+    // Each tab keeps its own scroll position across switches and detail visits.
+    val generateScrollState = rememberScrollState()
+    val libraryScrollState = rememberScrollState()
+    val detailScrollState = rememberScrollState()
+    val settingsScrollState = rememberScrollState()
+    val currentScrollState = when (screen) {
+        OrbitScreen.GENERATE -> generateScrollState
+        OrbitScreen.LIBRARY -> libraryScrollState
+        OrbitScreen.DETAIL -> detailScrollState
+        OrbitScreen.SETTINGS -> settingsScrollState
+    }
+    var playerOpen by remember { mutableStateOf(false) }
+    var playerComposed by remember { mutableStateOf(false) }
+    var handledOpenPlayerRequest by remember { mutableStateOf(0) }
+    val playerProgress = remember { Animatable(0f) }
+    // Compose the player in the same frame the open is requested so the
+    // slide starts from below instead of flashing one frame late.
+    fun openPlayer() {
+        playerComposed = true
+        playerOpen = true
+    }
+    fun closePlayer() { playerOpen = false }
     LaunchedEffect(playerOpen) {
         if (playerOpen) {
-            playerComposed = true
             playerProgress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 260f))
         } else if (playerComposed) {
             playerProgress.animateTo(0f, spring(dampingRatio = 0.95f, stiffness = 320f))
-            playerComposed = false
+            // A reopen during the close animation keeps the player composed.
+            if (!playerOpen) playerComposed = false
         }
     }
-    BackHandler(enabled = playerOpen || playerComposed) { playerOpen = false }
-    BackHandler(enabled = !playerOpen && screen == OrbitScreen.DETAIL) { screen = OrbitScreen.LIBRARY }
+    val backAction = NavigationRules.backAction(
+        playerOpen = playerOpen,
+        playerComposed = playerComposed,
+        screen = screen.name
+    )
+    BackHandler(enabled = backAction != null) {
+        when (backAction) {
+            NavigationRules.BackAction.CLOSE_PLAYER -> closePlayer()
+            NavigationRules.BackAction.DETAIL_TO_LIBRARY -> screen = OrbitScreen.LIBRARY
+            NavigationRules.BackAction.TAB_TO_GENERATE -> screen = OrbitScreen.GENERATE
+            null -> Unit
+        }
+    }
     var selectedItemId by remember { mutableStateOf<String?>(null) }
     val selectedSegmentsFlow = remember(selectedItemId) {
         audioRepository.observeSegments(selectedItemId.orEmpty())
@@ -237,6 +271,25 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
     val mediaController by playbackController.mediaController.collectAsState()
     val playbackSnapshot by playbackController.playbackState.collectAsState()
+    // Notification tap: open the player once the current media is known, so
+    // a tap with nothing loaded never shows a blank player, and later
+    // segment changes never reopen a player the user already closed. The
+    // underlying screen is untouched, so closing returns to the origin page.
+    LaunchedEffect(openPlayerRequest, playbackSnapshot.mediaId) {
+        if (openPlayerRequest > 0 && openPlayerRequest != handledOpenPlayerRequest &&
+            playbackSnapshot.mediaId != null
+        ) {
+            handledOpenPlayerRequest = openPlayerRequest
+            openPlayer()
+        }
+    }
+    // Full player subtitle follows the playing article, not whichever
+    // article detail happens to be selected underneath.
+    val playingArticleIdForPlayer = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
+    val playingSegmentsFlow = remember(playingArticleIdForPlayer) {
+        audioRepository.observeSegments(playingArticleIdForPlayer.orEmpty())
+    }
+    val playingSegments by playingSegmentsFlow.collectAsState(initial = emptyList())
     val sleepTimerState by SleepTimer.state.collectAsState()
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
@@ -621,7 +674,16 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 Column {
-                    if (playbackSnapshot.mediaId != null && screen != OrbitScreen.DETAIL) {
+                    AnimatedVisibility(
+                        visible = NavigationRules.showMiniPlayer(
+                            hasMedia = playbackSnapshot.mediaId != null,
+                            screen = screen.name,
+                            playerOpen = playerOpen,
+                            playerComposed = playerComposed
+                        ),
+                        enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = 300f)) + fadeIn(),
+                        exit = shrinkVertically(spring(dampingRatio = 0.95f, stiffness = 320f)) + fadeOut()
+                    ) {
                         val playingArticleId = PlaybackStateRules.articleIdFromMediaId(playbackSnapshot.mediaId)
                         MiniPlayerBar(
                             title = audioItems.firstOrNull { it.id == playingArticleId }?.title ?: "正在播放",
@@ -632,7 +694,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     playbackController.play()
                                 }
                             },
-                            onOpen = { playerOpen = true },
+                            onOpen = { openPlayer() },
                             onSeekBack = { playbackController.seekBy(-15_000L) },
                             onSeekForward = { playbackController.seekBy(15_000L) },
                             sleepTimerLabel = sleepTimerState.label(),
@@ -689,17 +751,17 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
             val pageAlpha = remember { Animatable(1f) }
             val pageOffset = remember { Animatable(0f) }
             LaunchedEffect(screen) {
-                pageAlpha.snapTo(0.35f); pageOffset.snapTo(24f)
+                pageAlpha.snapTo(0.85f); pageOffset.snapTo(12f)
                 launch { pageAlpha.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 220f)) }
                 pageOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 200f))
             }
             Column(
-            Modifier.fillMaxSize().padding(innerPadding).graphicsLayer { alpha = pageAlpha.value; translationY = pageOffset.value }.verticalScroll(rememberScrollState()).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
+            Modifier.fillMaxSize().padding(innerPadding).graphicsLayer { alpha = pageAlpha.value; translationY = pageOffset.value }.verticalScroll(currentScrollState).padding(horizontal = OrbitSpacing.page, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (playbackSnapshot.mediaId != null) {
-                    SmallPlaybackStatusIcon(isPlaying = playbackSnapshot.isPlaying, label = "播放页", onClick = { playerOpen = true })
+                    SmallPlaybackStatusIcon(isPlaying = playbackSnapshot.isPlaying, label = "播放页", onClick = { openPlayer() })
                 }
                 when (screen) {
                     OrbitScreen.GENERATE -> Column {
@@ -970,7 +1032,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     }
                                     if (started) {
                                         selectedItemId = saved.article.id
-                                        playerOpen = true
+                                        openPlayer()
                                     } else {
                                         continueProgress = null
                                         status = "上次的音频已不可用，继续播放卡已隐藏"
@@ -1057,12 +1119,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                         playbackController.playArticle(selectedItem.id)
                                     }.getOrDefault(false)
                                     playbackStatus = if (started) "正在连续播放全文" else "没有可播放的有效分段"
-                                    if (started) playerOpen = true
+                                    if (started) openPlayer()
                                 }
                             }
                         ) { Text("播放全文") }
                         if (playbackSnapshot.mediaId != null) {
-                            OutlinedButton(onClick = { playerOpen = true }) { Text("打开播放页") }
+                            OutlinedButton(onClick = { openPlayer() }) { Text("打开播放页") }
                         }
                         OutlinedButton(
                             enabled = !wholeExportBusy && selectedSegments.isNotEmpty(),
@@ -1626,7 +1688,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                     FullPlayerPage(
                         title = playingItem?.title ?: "正在播放",
                         subtitle = run {
-                            val current = selectedSegments.firstOrNull {
+                            val current = playingSegments.firstOrNull {
                                 playbackSnapshot.mediaId == PlaybackStateRules.mediaId(it.audioItemId, it.segmentIndex)
                             }
                             if (current != null) {
@@ -1643,7 +1705,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         sleepTimerLabel = sleepTimerState.label(),
                         sleepTimerActive = sleepTimerState.isActive,
                         onSleepTimer = { sleepTimerDialogOpen = true },
-                        onBack = { playerOpen = false }
+                        onBack = { closePlayer() }
                     )
                 }
             }
