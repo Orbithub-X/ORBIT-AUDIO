@@ -252,6 +252,28 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
     val scope = rememberCoroutineScope()
     var transferBusy by remember { mutableStateOf(false) }
+    var wholeExportBusy by remember { mutableStateOf(false) }
+    var pendingWholeExport by remember { mutableStateOf<WholeArticleExportPlan?>(null) }
+    fun runWholeExport(plan: WholeArticleExportPlan) {
+        if (wholeExportBusy) return
+        wholeExportBusy = true
+        status = "正在合并导出整篇 MP3…"
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    WholeArticleExporter.export(context, plan, System.currentTimeMillis())
+                }
+                status = "整篇已导出到手机 Downloads/ORBIT-AUDIO：${result.displayName}" +
+                    "（${plan.files.size} 段合并，时长 ${formatDuration(result.durationMs)}，已验证可播放）"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                status = WholeArticleExportRules.failureText(error)
+            } finally {
+                wholeExportBusy = false
+            }
+        }
+    }
     val dataTransferManager = remember(context) { DataTransferManager(context) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -1026,6 +1048,36 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             OutlinedButton(onClick = { playerOpen = true }) { Text("打开播放页") }
                         }
                         OutlinedButton(
+                            enabled = !wholeExportBusy && selectedSegments.isNotEmpty(),
+                            onClick = {
+                                val item = selectedItem
+                                val segments = selectedSegments.sortedBy { it.segmentIndex }
+                                scope.launch {
+                                    val files = withContext(Dispatchers.IO) {
+                                        segments.mapNotNull { audioRepository.resolvePlayableFile(it) }
+                                    }
+                                    if (files.isEmpty()) {
+                                        status = "这篇还没有可导出的已完成分段"
+                                    } else {
+                                        val plan = WholeArticleExportPlan(
+                                            title = item.title,
+                                            files = files,
+                                            totalSegments = item.totalSegments,
+                                            missingSegments = WholeArticleExportRules.missingSegments(
+                                                item.totalSegments,
+                                                files.size
+                                            )
+                                        )
+                                        if (plan.isPartial) {
+                                            pendingWholeExport = plan
+                                        } else {
+                                            runWholeExport(plan)
+                                        }
+                                    }
+                                }
+                            }
+                        ) { Text(if (wholeExportBusy) "正在导出整篇…" else "导出整篇 MP3") }
+                        OutlinedButton(
                             enabled = selectedSegments.isNotEmpty(),
                             onClick = {
                                 if (!cloudTitlesEnabled) {
@@ -1713,6 +1765,32 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         status = "已替换为文件内容，确认后点开始生成"
                     }) { Text("替换") }
                 }
+            }
+        )
+    }
+    if (pendingWholeExport != null) {
+        val plan = pendingWholeExport
+        AlertDialog(
+            onDismissRequest = { pendingWholeExport = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer, titleContentColor = MaterialTheme.colorScheme.onSurface, textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("还有 ${plan?.missingSegments} 段没完成") },
+            text = {
+                Text(
+                    WholeArticleExportRules.missingText(
+                        plan?.missingSegments ?: 0,
+                        plan?.files?.size ?: 0
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val confirmed = pendingWholeExport
+                    pendingWholeExport = null
+                    if (confirmed != null) runWholeExport(confirmed)
+                }) { Text("只导出已完成部分") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingWholeExport = null }) { Text("取消") }
             }
         )
     }
