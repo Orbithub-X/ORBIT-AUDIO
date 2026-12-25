@@ -14,7 +14,7 @@
 
 ## 下载
 
-正式版本见 [GitHub Releases](https://github.com/Orbithub-X/ORBIT-AUDIO/releases)。当前正式版为 [v0.4.1](https://github.com/Orbithub-X/ORBIT-AUDIO/releases/tag/v0.4.1)。
+正式版本见 [GitHub Releases](https://github.com/Orbithub-X/ORBIT-AUDIO/releases)。当前正式版为 [v0.4.1](https://github.com/Orbithub-X/ORBIT-AUDIO/releases/tag/v0.4.1)，0.5.0 正在发布准备中，正式发布后更新此处链接。
 
 Release 说明中提供固定签名 APK 的下载入口。覆盖升级前请保留旧版数据，不要先卸载。卸载 App 会删除本地文章和音频，重要内容请先导出数据包或 MP3 并确认可播放。
 
@@ -22,7 +22,17 @@ Release 说明中提供固定签名 APK 的下载入口。覆盖升级前请保�
 
 截图待补充。后续只使用不含私人文章、账号信息和敏感内容的真机截图。
 
-> 当前版本 0.4.1。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+> 当前开发版本 0.5.0，正式下载仍为 v0.4.1，待 0.5.0 发布后更新。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+
+## 0.5.0 更新要点
+
+- 智能分段：按约 3、5、8 分钟目标时长和自然边界组织播放段，内部请求保持安全长度。
+- 完整播放页与深色模式完整走查，睡眠定时、15 秒快进快退、继续播放卡。
+- 分段智能标题与一句话摘要，云端标题可关闭，只用本地标题。
+- 快捷输入：系统分享导入、剪贴板长文本提示、txt 和 md 文件导入。
+- 通用设置、音频库搜索、整篇合并导出、文章置顶。
+- 统一 UI 打磨三批：导航与过渡、页面呈现、高级感与丝滑。
+- 自动化验收流水线：失败截图录屏，四页浅色深色截图，截图前断言真实 App 页面。
 
 ## 0.4.1 更新要点
 
@@ -110,7 +120,7 @@ npx wrangler secret put APP_ACCESS_PASSWORD
 - APK 不包含 OpenRouter API Key；密钥只存在 Cloudflare Worker Secrets。
 - Worker 的 TTS 路由验证访问密码并限制单次文本长度。
 - 请使用 HTTPS Worker 地址。
-- 当前版本没有账号系统、云端历史记录或整篇音频合并。Worker 内置基础限流：同一 IP 十分钟内认证失败超过 10 次或语音生成超过 60 次会返回 429。该限流是单实例尽力而为，不是全局硬配额；如需更强防护，可再在 Cloudflare 层配置 Rate Limiting。错误响应不返回上游详情、密钥或密码。部署后可用 `node --test backend/test/rate-limit.test.mjs` 运行后端限流测试。
+- 当前版本没有账号系统或云端历史记录。Worker 内置基础限流：同一 IP 十分钟内认证失败超过 10 次或语音生成超过 60 次会返回 429。该限流是单实例尽力而为，不是全局硬配额；如需更强防护，可再在 Cloudflare 层配置 Rate Limiting。错误响应不返回上游详情、密钥或密码。部署后可用 `node --test backend/test/rate-limit.test.mjs` 运行后端限流测试。
 - 免费模型的可用性、排队和限流由上游服务决定。
 
 ## 数据导出和迁移
