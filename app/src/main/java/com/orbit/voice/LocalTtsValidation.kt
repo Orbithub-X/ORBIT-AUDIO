@@ -53,7 +53,7 @@ internal fun fictionalSentences(): List<String> {
         "接下来请锁屏并关屏，继续听十分钟，观察声音是否中断或者跳过句子。",
         "暂停以后再继续时，当前句子会从头朗读，这是系统语音接口的限制。"
     )
-    return List(14) { paragraph }.flatten()
+    return List(18) { paragraph }.flatten()
 }
 
 internal fun selectOfflineChineseVoice(voices: Collection<Voice>): Voice? =
