@@ -9,20 +9,31 @@
 - 生成任务支持暂停、继续和取消。连续失败时自动暂停，恢复后只补剩余分段。
 - 本地音频库、完整播放页、后台播放、媒体通知、耳机控制和播放进度恢复。
 - 分段智能标题与一句话摘要。本地标题即时可用，云端标题可由用户开关控制。
-- 单段 MP3 导出，以及不含 Worker 地址和访问密码的 ZIP 数据包导出与导入。
+- 音频库搜索、文章置顶、继续播放卡。
+- 单段与整篇合并 MP3 导出，以及不含 Worker 地址和访问密码的 ZIP 数据包导出与导入。
+- 系统分享导入、剪贴板长文本提示、txt 和 md 文件导入。
+- 睡眠定时含自定义分钟，15 秒快进快退。
 - 深色模式与浅色模式。
 
 ## 下载
 
-正式版本见 [GitHub Releases](https://github.com/Orbithub-X/ORBIT-AUDIO/releases)。当前正式版为 [v0.4.1](https://github.com/Orbithub-X/ORBIT-AUDIO/releases/tag/v0.4.1)，0.5.0 正在发布准备中，正式发布后更新此处链接。
+当前正式版为 [v0.5.0](https://github.com/Orbithub-X/ORBIT-AUDIO/releases/tag/v0.5.0)，全部版本见 [GitHub Releases](https://github.com/Orbithub-X/ORBIT-AUDIO/releases)。
 
-Release 说明中提供固定签名 APK 的下载入口。覆盖升级前请保留旧版数据，不要先卸载。卸载 App 会删除本地文章和音频，重要内容请先导出数据包或 MP3 并确认可播放。
+安装步骤：
+
+1. 打开 v0.5.0 Release 说明顶部的固定签名 APK 下载入口，下载后解压得到 APK。
+2. 在 Android 8.0 及以上手机上安装。已有旧版时直接覆盖安装，保留文章、音频和播放进度，不要先卸载。卸载 App 会删除本地文章和音频，重要内容请先导出数据包或 MP3 并确认可播放。
+3. 首次使用在设置页填写自己部署的 Worker HTTPS 地址和访问密码。APK 不包含 OpenRouter API Key，客户端也不填写语音服务密钥。Worker 部署方法见下方 Worker 部署一节。
+
+Fish Audio 免费模型可能限流、排队或暂时不可用，不承诺永久免费或始终稳定。
 
 ## 截图
 
-截图待补充。后续只使用不含私人文章、账号信息和敏感内容的真机截图。
+以下为 0.5.0 自动化验收流水线拍摄的真实 App 页面，只含验收示例音频，不含私人文章、账号信息和敏感内容。
 
-> 当前开发版本 0.5.0，正式下载仍为 v0.4.1，待 0.5.0 发布后更新。Fish Audio 免费模型可能限流、排队或暂时不可用；不承诺永久免费或始终稳定。
+| 朗读页（浅色） | 音频库与继续播放（深色） | 完整播放页 | 设置页（深色） |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/light-01-generate.png" width="220" alt="朗读页浅色截图"> | <img src="docs/screenshots/dark-02-library.png" width="220" alt="音频库深色截图"> | <img src="docs/screenshots/light-03-player.png" width="220" alt="完整播放页截图"> | <img src="docs/screenshots/dark-04-settings.png" width="220" alt="设置页深色截图"> |
 
 ## 0.5.0 更新要点
 
