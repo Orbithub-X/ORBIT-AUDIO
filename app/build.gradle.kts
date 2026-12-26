@@ -1,3 +1,6 @@
+import java.net.URI
+import MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -115,10 +118,10 @@ val downloadSherpaAar by tasks.registering {
     doLast {
         if (!output.isFile || output.length() == 0L) {
             output.parentFile.mkdirs()
-            val url = java.net.URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar").toURL()
+            val url = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar").toURL()
             url.openStream().use { input -> output.outputStream().use { input.copyTo(it) } }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
         output.inputStream().use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
