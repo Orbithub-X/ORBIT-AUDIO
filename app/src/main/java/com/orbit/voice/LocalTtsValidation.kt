@@ -6,7 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.session.MediaSession
@@ -100,8 +103,11 @@ class LocalTtsValidationActivity : ComponentActivity() {
                                 Modifier.fillMaxWidth()
                             ) { Text("试听并锁定：$name") }
                         }
+                        Button(onClick = { send(LocalTtsValidationService.ACTION_PREVIEW3) }, Modifier.fillMaxWidth()) {
+                            Text("同文本试听三轮，排查换声")
+                        }
                         Button(onClick = { send(LocalTtsValidationService.ACTION_START) }, Modifier.fillMaxWidth()) {
-                            Text("用锁定音色朗读虚构长文本")
+                            Text("十分钟验收：用锁定音色朗读虚构长文本")
                         }
                         Button(onClick = { send(LocalTtsValidationService.ACTION_PAUSE) }, Modifier.fillMaxWidth()) { Text("暂停") }
                         Button(onClick = { send(LocalTtsValidationService.ACTION_RESUME) }, Modifier.fillMaxWidth()) { Text("继续") }
@@ -117,6 +123,7 @@ class LocalTtsValidationActivity : ComponentActivity() {
         if (voiceName != null) intent.putExtra(LocalTtsValidationService.EXTRA_VOICE, voiceName)
         if (action == LocalTtsValidationService.ACTION_DIAGNOSE ||
             action == LocalTtsValidationService.ACTION_SELECT ||
+            action == LocalTtsValidationService.ACTION_PREVIEW3 ||
             action == LocalTtsValidationService.ACTION_START
         ) startForegroundService(intent) else startService(intent)
     }
@@ -134,6 +141,23 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
     private var pendingVoice: String? = null
     private lateinit var session: MediaSession
     private val sentences = fictionalSentences()
+    private var verifyCount = 0
+    private var startedElapsed = 0L
+    private val eventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val label = when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> "锁屏关屏"
+                Intent.ACTION_HEADSET_PLUG -> "耳机插拔"
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> "耳机断开"
+                else -> "系统事件"
+            }
+            if (ready && lockedVoice != null) {
+                if (verifyLocked(label)) {
+                    updateStatus("$label 后已重新确认锁定音色 ${lockedVoice?.name}，核对 $verifyCount 次")
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -146,8 +170,15 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
             })
             isActive = true
         }
+        registerReceiver(eventReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        })
         startForegroundWithState("正在准备")
-        tts = TextToSpeech(this, this)
+        val savedEngine = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ENGINE, null)
+        tts = if (savedEngine.isNullOrBlank()) TextToSpeech(this, this)
+        else TextToSpeech(this, this, savedEngine)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -166,6 +197,7 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
         when (action) {
             ACTION_DIAGNOSE -> updateStatus("诊断完成，请试听并锁定一个离线中文音色")
             ACTION_SELECT -> selectAndPreview(voiceName)
+            ACTION_PREVIEW3 -> previewThreeRounds()
             ACTION_START -> startFromBeginning()
             ACTION_PAUSE -> pause()
             ACTION_RESUME -> resume()
@@ -188,9 +220,14 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
             fail("没有离线中文音色，已停止。请先在系统设置下载中文语音包，不会使用云端")
             return
         }
-        val saved = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_VOICE, null)
-        val chosen = voices.firstOrNull { it.name == saved } ?: voices.first()
-        if (!lockVoice(chosen)) return
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_VOICE, null)
+        val chosen = voices.firstOrNull { it.name == saved }
+        if (saved != null && chosen == null) {
+            fail("已保存音色 $saved 不存在或需要联网，禁止自动换声，已停止，不会使用云端")
+            return
+        }
+        if (chosen != null && !lockVoice(chosen)) return
         engine.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -218,7 +255,7 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
                 fail("系统语音朗读出错，错误码 $errorCode，已停止，不会使用云端")
         })
         ready = true
-        updateStatus("离线中文音色 ${voices.size} 个。当前锁定 ${chosen.name}，可试听切换")
+        updateStatus(if (chosen == null) "离线中文音色 ${voices.size} 个。尚未选声，请试听并锁定一个" else "离线中文音色 ${voices.size} 个。当前锁定 ${chosen.name}，可试听切换")
         val action = pendingAction
         val voice = pendingVoice
         pendingAction = null
@@ -236,10 +273,18 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
             fail("无法锁定音色 ${voice.name}，已停止，不会使用云端")
             return false
         }
-        engine.setSpeechRate(1.0f)
+        engine.setSpeechRate(RATE)
+        engine.setPitch(PITCH)
         lockedVoice = voice
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ENGINE, engine.defaultEngine)
+            .putString(KEY_VOICE, voice.name)
+            .putString(KEY_LOCALE, voice.locale.toLanguageTag())
+            .putFloat(KEY_RATE, RATE)
+            .putFloat(KEY_PITCH, PITCH)
+            .apply()
         LocalTtsValidationState.voice =
-            "锁定音色 ${voice.name}，语言 ${voice.locale}，离线可用，质量 ${voice.quality}"
+            "锁定引擎 ${engine.defaultEngine}，音色 ${voice.name}，语言 ${voice.locale}，语速 $RATE，音调 $PITCH，离线可用，质量 ${voice.quality}"
         return true
     }
 
@@ -269,12 +314,61 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun verifyLocked(where: String): Boolean {
+        val engine = tts ?: return false
+        val locked = lockedVoice ?: run {
+            fail("$where 时尚未锁定音色，已停止，不会使用云端")
+            return false
+        }
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val savedEngine = prefs.getString(KEY_ENGINE, null)
+        val savedVoice = prefs.getString(KEY_VOICE, null)
+        val savedLocale = prefs.getString(KEY_LOCALE, null)
+        if (savedVoice != locked.name || savedLocale != locked.locale.toLanguageTag() ||
+            (savedEngine != null && savedEngine != engine.defaultEngine)
+        ) {
+            fail("$where 时保存参数不一致，禁止自动匹配覆盖，已停止，不会使用云端")
+            return false
+        }
+        if (engine.setLanguage(locked.locale) < TextToSpeech.LANG_AVAILABLE ||
+            engine.setVoice(locked) != TextToSpeech.SUCCESS ||
+            engine.voice?.name != locked.name
+        ) {
+            fail("$where 时音色核对失败，期望 ${locked.name}，实际 ${engine.voice?.name ?: "未知"}。已停止，不会使用云端")
+            return false
+        }
+        engine.setSpeechRate(prefs.getFloat(KEY_RATE, RATE))
+        engine.setPitch(prefs.getFloat(KEY_PITCH, PITCH))
+        verifyCount += 1
+        return true
+    }
+
+    private fun previewThreeRounds() {
+        val engine = tts ?: return
+        if (!verifyLocked("三轮试听前")) return
+        speaking = false
+        engine.stop()
+        val text = "这是同一段虚构试听文本，编号 A12，时间八点四十分，包含 English words 和标点。"
+        repeat(3) { round ->
+            if (!verifyLocked("第 ${round + 1} 轮试听前")) return
+            val mode = if (round == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = engine.speak(text, mode, Bundle(), "preview-${round + 1}")
+            if (result == TextToSpeech.ERROR) {
+                fail("第 ${round + 1} 轮试听无法开始，已停止，不会使用云端")
+                return
+            }
+        }
+        updateStatus("同文本三轮试听已排队，锁定 ${lockedVoice?.name}。请听三轮是否换声")
+    }
+
     private fun startFromBeginning() {
         if (!ready) return
         index = 0
         speaking = true
         firstLatencyRecorded = false
-        speakStartedAt = SystemClock.elapsedRealtime()
+        verifyCount = 0
+        startedElapsed = SystemClock.elapsedRealtime()
+        speakStartedAt = startedElapsed
         speakCurrent()
     }
 
@@ -292,21 +386,20 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
             stopSelf()
             return
         }
-        if (engine.setVoice(locked) != TextToSpeech.SUCCESS ||
-            engine.voice?.name != locked.name
-        ) {
-            fail("第 ${index + 1} 句音色核对失败，期望 ${locked.name}，实际 ${engine.voice?.name ?: "未知"}。已停止，不会使用云端")
-            return
-        }
-        updateStatus("正在朗读第 ${index + 1} 句，共 ${sentences.size} 句，锁定 ${locked.name}")
+        if (!verifyLocked("第 ${index + 1} 句前")) return
+        val sentence = sentences[index]
+        val minutes = (SystemClock.elapsedRealtime() - startedElapsed) / 60000.0
+        val vars = "字数 ${sentence.length}，数字 ${sentence.any { it.isDigit() }}，英文 ${sentence.any { it in 'A'..'Z' || it in 'a'..'z' }}，标点 ${sentence.count { it in "，。；：！？、" }}"
+        updateStatus("正在朗读第 ${index + 1} 句，共 ${sentences.size} 句，锁定 ${locked.name}，已核对 $verifyCount 次，已运行 ${"%.1f".format(minutes)} 分钟。触发变量：$vars")
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "local-$index")
         }
-        val result = engine.speak(sentences[index], TextToSpeech.QUEUE_FLUSH, params, "local-$index")
+        val result = engine.speak(sentences[index], TextToSpeech.QUEUE_ADD, params, "local-$index")
         if (result == TextToSpeech.ERROR) fail("系统语音无法开始朗读，已停止，不会使用云端")
     }
 
     private fun pause() {
+        if (ready && lockedVoice != null && !verifyLocked("暂停时")) return
         if (!speaking) return
         speaking = false
         tts?.stop()
@@ -315,6 +408,7 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
 
     private fun resume() {
         if (!ready || speaking) return
+        if (!verifyLocked("继续前")) return
         speaking = true
         speakStartedAt = SystemClock.elapsedRealtime()
         speakCurrent()
@@ -392,6 +486,7 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(eventReceiver) }
         tts?.stop()
         tts?.shutdown()
         if (::session.isInitialized) session.release()
@@ -403,13 +498,20 @@ class LocalTtsValidationService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val ACTION_DIAGNOSE = "com.orbit.voice.LOCAL_TTS_DIAGNOSE"
         const val ACTION_SELECT = "com.orbit.voice.LOCAL_TTS_SELECT"
+        const val ACTION_PREVIEW3 = "com.orbit.voice.LOCAL_TTS_PREVIEW3"
         const val ACTION_START = "com.orbit.voice.LOCAL_TTS_START"
         const val ACTION_PAUSE = "com.orbit.voice.LOCAL_TTS_PAUSE"
         const val ACTION_RESUME = "com.orbit.voice.LOCAL_TTS_RESUME"
         const val ACTION_STOP = "com.orbit.voice.LOCAL_TTS_STOP"
         const val EXTRA_VOICE = "voice_name"
         private const val PREFS = "local_tts_validation"
+        private const val KEY_ENGINE = "locked_engine_name"
         private const val KEY_VOICE = "locked_voice_name"
+        private const val KEY_LOCALE = "locked_locale_tag"
+        private const val KEY_RATE = "locked_rate"
+        private const val KEY_PITCH = "locked_pitch"
+        private const val RATE = 1.0f
+        private const val PITCH = 1.0f
         private const val CHANNEL_ID = "private_reading"
         private const val NOTIFICATION_ID = 7101
     }
