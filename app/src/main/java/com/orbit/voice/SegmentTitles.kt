@@ -59,8 +59,11 @@ object SegmentTitles {
         ).joinToString("\n…\n")
     }
 
-    fun shouldRequestCloudTitles(enabled: Boolean, authenticated: Boolean): Boolean =
-        enabled && authenticated
+    fun shouldRequestCloudTitles(
+        enabled: Boolean,
+        authenticated: Boolean,
+        sensitive: Boolean = false
+    ): Boolean = SensitiveArticleRules.shouldRequestCloudTitles(enabled, authenticated, sensitive)
 
     fun applyCloudTitle(segment: AudioSegmentEntity, cloud: CloudSegmentTitle): AudioSegmentEntity {
         if (segment.titleManuallyEdited || segment.segmentTitleSource == SegmentTitleSource.MANUAL) {

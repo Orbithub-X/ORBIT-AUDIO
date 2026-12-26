@@ -146,6 +146,9 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     val app = remember { context.applicationContext as OrbitVoiceApplication }
     val prefs = remember { context.getSharedPreferences("orbit_voice", Context.MODE_PRIVATE) }
     val credentialStore = remember(context) { SecureCredentialStore(context) }
+    val sensitiveStore = remember(context) { SensitiveArticleStore(context) }
+    var sensitiveIds by remember { mutableStateOf(sensitiveStore.sensitiveIds()) }
+    var newArticleSensitive by remember { mutableStateOf(false) }
     val audioRepository = remember(app) { app.audioRepository }
     val audioItems by audioRepository.observeItems().collectAsState(initial = emptyList())
     var librarySearchQuery by remember { mutableStateOf("") }
@@ -229,6 +232,14 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     var pendingImportedText by remember { mutableStateOf<String?>(null) }
     var fileImportBusy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("正在读取本地配置…") }
+    fun setArticleSensitive(articleId: String, sensitive: Boolean) {
+        sensitiveIds = sensitiveStore.setSensitive(articleId, sensitive)
+        status = if (sensitive) {
+            "已标记为敏感：云端生成、云端标题和重试已拦截，通知只显示私密朗读"
+        } else {
+            "已取消敏感标记：这篇恢复普通文章，云端功能重新可用"
+        }
+    }
     LaunchedEffect(sharedImportRequest?.first) {
         val shared = sharedImportRequest?.second ?: return@LaunchedEffect
         screen = OrbitScreen.GENERATE
@@ -280,7 +291,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         status = if (granted) "通知权限已开启" else "普通通知权限未获授权；媒体会话通知仍由系统按媒体会话规则处理"
     }
     val playbackController = remember(context, audioRepository) {
-        PlaybackController(context, PlaybackQueueFactory(audioRepository))
+        PlaybackController(context, PlaybackQueueFactory(audioRepository, sensitiveStore::isSensitive))
     }
     val mediaController by playbackController.mediaController.collectAsState()
     val playbackSnapshot by playbackController.playbackState.collectAsState()
@@ -522,14 +533,14 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         }
     }
 
-    suspend fun generateBytesWithRetry(segmentIndex: Int, text: String, depth: Int = 0): ByteArray {
+    suspend fun generateBytesWithRetry(itemId: String, segmentIndex: Int, text: String, depth: Int = 0): ByteArray {
         if (depth == 0) {
             val pieces = TextSegmenter.splitForRequest(text)
             if (pieces.size > 1) {
                 val combined = java.io.ByteArrayOutputStream()
                 for ((pieceIndex, piece) in pieces.withIndex()) {
                     operationController.updateStatus("正在生成第 $segmentIndex 段（内部小块 ${pieceIndex + 1}/${pieces.size}）…")
-                    combined.write(generateBytesWithRetry(segmentIndex, piece, depth + 1))
+                    combined.write(generateBytesWithRetry(itemId, segmentIndex, piece, depth + 1))
                 }
                 return combined.toByteArray()
             }
@@ -540,6 +551,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 operationController.updateStatus("已暂停。点继续后只生成未完成分段")
             }
             operationController.awaitIfPaused()
+            // Re-check before every cloud attempt, including retries and
+            // split pieces, so marking an article sensitive mid batch
+            // stops any further text from leaving the device.
+            if (sensitiveStore.isSensitive(itemId)) {
+                throw IllegalStateException(SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE)
+            }
             try {
                 return withContext(Dispatchers.IO) {
                     WorkerApiClient.requestTts(serverUrl, password, text)
@@ -595,7 +612,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 )
                 val combined = java.io.ByteArrayOutputStream()
                 for (piece in pieces) {
-                    combined.write(generateBytesWithRetry(segmentIndex, piece, depth + 1))
+                    combined.write(generateBytesWithRetry(itemId, segmentIndex, piece, depth + 1))
                 }
                 return combined.toByteArray()
             }
@@ -606,11 +623,16 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     var lastSegmentErrorCode: String? = null
 
     suspend fun generateSegmentWithRetry(itemId: String, segmentIndex: Int, text: String): Boolean {
+        if (sensitiveStore.isSensitive(itemId)) {
+            lastSegmentErrorCode = SensitiveArticleRules.CLOUD_BLOCKED_CODE
+            operationController.updateStatus(SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE)
+            return false
+        }
         return try {
             withContext(Dispatchers.IO) {
                 audioRepository.recordSegmentAttempt(itemId, segmentIndex)
             }
-            val bytes = generateBytesWithRetry(segmentIndex, text)
+            val bytes = generateBytesWithRetry(itemId, segmentIndex, text)
             withContext(Dispatchers.IO) {
                 audioRepository.saveSegment(itemId, segmentIndex, bytes)
             }
@@ -619,6 +641,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (sensitiveStore.isSensitive(itemId)) {
+                lastSegmentErrorCode = SensitiveArticleRules.CLOUD_BLOCKED_CODE
+                operationController.updateStatus(SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE)
+                return false
+            }
             lastSegmentErrorCode = (error as? WorkerApiClient.TtsRequestException)?.errorCode
             withContext(Dispatchers.IO) {
                 audioRepository.markSegmentFailed(
@@ -632,6 +659,10 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
     }
 
     fun requestCloudTitles(itemId: String, segments: List<Pair<Int, String>>, announce: Boolean) {
+        if (sensitiveStore.isSensitive(itemId)) {
+            if (announce) status = SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE
+            return
+        }
         if (!SegmentTitles.shouldRequestCloudTitles(cloudTitlesEnabled, authenticated)) {
             if (announce) {
                 status = if (!cloudTitlesEnabled) {
@@ -644,6 +675,10 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
         }
         scope.launch {
             try {
+                if (sensitiveStore.isSensitive(itemId)) {
+                    if (announce) status = SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE
+                    return@launch
+                }
                 val titles = withContext(Dispatchers.IO) {
                     WorkerApiClient.requestSegmentTitles(serverUrl, password, segments)
                 }
@@ -838,6 +873,25 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("敏感文章（仅本地）", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "开启后只保存到本机，不发送云端生成和智能标题。本地朗读接入前暂不能生成音频。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = newArticleSensitive,
+                            onCheckedChange = { newArticleSensitive = it },
+                            enabled = !busy
+                        )
+                    }
                     TextButton(
                         onClick = { showAdvancedGeneration = !showAdvancedGeneration },
                         modifier = Modifier.heightIn(min = OrbitSpacing.minTouchTarget)
@@ -878,7 +932,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     status = "先粘贴文章，再点开始生成"
                                     return@GradientPrimaryButton
                                 }
-                                if (!authenticated) {
+                                if (!newArticleSensitive && !authenticated) {
                                     status = "请先在设置页验证语音服务"
                                     screen = OrbitScreen.SETTINGS
                                     return@GradientPrimaryButton
@@ -890,6 +944,26 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                 }
                                 val title = article.lineSequence().map { it.trim() }
                                     .firstOrNull { it.isNotEmpty() }?.take(60) ?: "未命名朗读"
+                                if (newArticleSensitive) {
+                                    operationController.updateStatus("正在保存到本机…")
+                                    operationController.startGeneration(scope) {
+                                        val item = withContext(Dispatchers.IO) {
+                                            audioRepository.createItem(
+                                                title, chunks, AudioItemStatus.LOCAL_ONLY
+                                            )
+                                        }
+                                        // Mark before any cloud path can see this
+                                        // article. No cloud call happens in between.
+                                        sensitiveIds = sensitiveStore.setSensitive(item.id, true)
+                                        operationController.updateContentId(item.id)
+                                        operationController.updateStatus(
+                                            "已保存为敏感文章，仅在本机。云端生成和智能标题已拦截"
+                                        )
+                                        article = ""
+                                        newArticleSensitive = false
+                                    }
+                                    return@GradientPrimaryButton
+                                }
                                 operationController.updateProgress(0, chunks.size)
                                 operationController.updateStatus("准备开始生成…")
                                 operationController.startGeneration(scope) {
@@ -964,7 +1038,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     }
                                 }
                             }
-                        , text = "开始生成")
+                        , text = if (newArticleSensitive) "保存到本机" else "开始生成")
                         OutlinedButton(
                             enabled = busy,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface, disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
@@ -1121,6 +1195,9 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                         if (item.pinnedAt != null) {
                                             Text("已置顶", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                         }
+                                        if (item.id in sensitiveIds) {
+                                            Text("敏感 · 仅本地", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        }
                                     }
                                     Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     LibraryStatusRow(item)
@@ -1162,6 +1239,30 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             style = MaterialTheme.typography.bodySmall,
                             color = if (selectedItem.status == AudioItemStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("敏感文章（仅本地）", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (selectedItem.id in sensitiveIds) {
+                                        "云端生成、云端标题和重试已拦截，播放通知只显示私密朗读。若正在播放，请重新播放后通知才会更新。"
+                                    } else {
+                                        "开启后这篇不再发送云端，播放通知只显示私密朗读。"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            // Stay enabled during generation so marking sensitive
+                            // can stop further cloud attempts immediately.
+                            Switch(
+                                checked = selectedItem.id in sensitiveIds,
+                                onCheckedChange = { setArticleSensitive(selectedItem.id, it) }
+                            )
+                        }
                         Button(
                             enabled = mediaController != null,
                             onClick = {
@@ -1208,9 +1309,11 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                         ) { Text(if (wholeExportBusy) "正在导出整篇…" else "导出整篇 MP3") }
                         OutlinedButton(
-                            enabled = selectedSegments.isNotEmpty(),
+                            enabled = selectedSegments.isNotEmpty() && selectedItem.id !in sensitiveIds,
                             onClick = {
-                                if (!cloudTitlesEnabled) {
+                                if (selectedItem.id in sensitiveIds) {
+                                    status = SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE
+                                } else if (!cloudTitlesEnabled) {
                                     status = "云端智能标题未开启，当前只用本地标题。开启后文本会再经过文本模型"
                                     screen = OrbitScreen.SETTINGS
                                 } else if (!authenticated) {
@@ -1226,7 +1329,15 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                     )
                                 }
                             }
-                        ) { Text(if (cloudTitlesEnabled) "重新生成智能标题" else "开启智能标题") }
+                        ) {
+                            Text(
+                                when {
+                                    selectedItem.id in sensitiveIds -> "敏感文章不生成云端标题"
+                                    cloudTitlesEnabled -> "重新生成智能标题"
+                                    else -> "开启智能标题"
+                                }
+                            )
+                        }
                         run {
                             val done = selectedSegments.count { it.status == AudioSegmentStatus.COMPLETED }
                             val failed = selectedSegments.count { it.status == AudioSegmentStatus.FAILED }
@@ -1241,8 +1352,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             }
                             if (unfinished.isNotEmpty()) {
                                 OutlinedButton(
-                                    enabled = !busy,
+                                    enabled = !busy && selectedItem.id !in sensitiveIds,
                                     onClick = {
+                                        if (selectedItem.id in sensitiveIds) {
+                                            status = SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE
+                                            return@OutlinedButton
+                                        }
                                         if (!authenticated) {
                                             status = "请先在设置页验证 Worker 配置，再继续生成"
                                             return@OutlinedButton
@@ -1297,7 +1412,15 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                             }
                                         }
                                     }
-                                ) { Text("继续生成未完成（${unfinished.size} 段）") }
+                                ) {
+                                    Text(
+                                        if (selectedItem.id in sensitiveIds) {
+                                            "敏感文章不继续云端生成（${unfinished.size} 段待本地朗读）"
+                                        } else {
+                                            "继续生成未完成（${unfinished.size} 段）"
+                                        }
+                                    )
+                                }
                             }
                         }
                         if (selectedSegments.isEmpty()) {
@@ -1368,8 +1491,13 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                             ) { Text("播放") }
                                             if (segment.status != AudioSegmentStatus.COMPLETED) {
                                                 OutlinedButton(
-                                                    enabled = !busy && segment.segmentText.isNotBlank(),
+                                                    enabled = !busy && segment.segmentText.isNotBlank() &&
+                                                        selectedItem.id !in sensitiveIds,
                                                     onClick = {
+                                                        if (selectedItem.id in sensitiveIds) {
+                                                            status = SensitiveArticleRules.CLOUD_BLOCKED_MESSAGE
+                                                            return@OutlinedButton
+                                                        }
                                                         if (!authenticated) {
                                                             status = "请先在设置页验证 Worker 配置，再重试该分段"
                                                             return@OutlinedButton
@@ -1399,6 +1527,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                                                 ) {
                                                     Text(
                                                         when {
+                                                            selectedItem.id in sensitiveIds -> "敏感不重试云端"
                                                             segment.segmentText.isBlank() -> "旧数据无法重试"
                                                             segment.status == AudioSegmentStatus.PENDING -> "继续生成"
                                                             else -> "重试本段"
@@ -1846,6 +1975,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                 TextButton(enabled = editSegmentText.isNotBlank() && !busy, onClick = {
                     val newText = editSegmentText.trim()
                     editSegment = null
+                    if (sensitiveStore.isSensitive(target.audioItemId)) { status = "已保存修改到本机。敏感文章不发送云端重试"; scope.launch { withContext(Dispatchers.IO) { audioRepository.updateSegmentText(target.audioItemId, target.segmentIndex, newText) } }; return@TextButton }
                     if (!authenticated) { status = "已保存修改，请先在设置页验证后再重试"; scope.launch { withContext(Dispatchers.IO) { audioRepository.updateSegmentText(target.audioItemId, target.segmentIndex, newText) } }; return@TextButton }
                     operationController.updateContentId(target.audioItemId)
                     operationController.updateStatus("正在重试第 ${target.segmentIndex} 段…")
@@ -1855,7 +1985,12 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                         withContext(Dispatchers.IO) { audioRepository.completeGeneration(target.audioItemId) }
                         operationController.updateStatus(if (succeeded) "第 ${target.segmentIndex} 段重试成功" else "第 ${target.segmentIndex} 段重试仍失败，可再改字重试")
                     }
-                }) { Text("保存并重试本段") }
+                }) {
+                    Text(
+                        if (sensitiveStore.isSensitive(target.audioItemId)) "保存到本机"
+                        else "保存并重试本段"
+                    )
+                }
             },
             dismissButton = { TextButton(onClick = { editSegment = null }) { Text("取消") } }
         )
@@ -1953,6 +2088,7 @@ private fun OrbitVoiceApp(openPlayerRequest: Int = 0, sharedImportRequest: Pair<
                             // Detach matching service media before deleting its backing files.
                             playbackController.clearIfPlayingArticleAndAwait(target.id)
                             withContext(Dispatchers.IO) { audioRepository.deleteItem(target.id) }
+                            sensitiveIds = sensitiveStore.setSensitive(target.id, false)
                             if (selectedItemId == target.id) {
                                 selectedItemId = null
                                 screen = OrbitScreen.LIBRARY
@@ -2600,6 +2736,7 @@ private fun statusLabel(status: String): String = when (status) {
     AudioItemStatus.PARTIAL -> "部分完成"
     AudioItemStatus.INTERRUPTED -> "已中断"
     AudioItemStatus.FAILED -> "失败"
+    AudioItemStatus.LOCAL_ONLY -> "仅本地"
     else -> status
 }
 
