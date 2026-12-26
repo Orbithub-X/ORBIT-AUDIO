@@ -108,7 +108,31 @@ tasks.configureEach {
     }
 }
 
+val sherpaAar = layout.buildDirectory.file("sherpa/sherpa-onnx-static-link-onnxruntime-1.13.3.aar")
+val downloadSherpaAar by tasks.registering {
+    val output = sherpaAar.get().asFile
+    outputs.file(output)
+    doLast {
+        if (!output.isFile || output.length() == 0L) {
+            output.parentFile.mkdirs()
+            val url = java.net.URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar").toURL()
+            url.openStream().use { input -> output.outputStream().use { input.copyTo(it) } }
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        output.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        check(actual == "9f065fe6f2cab09fd48eaa580097293e077637ad53a5e89c5c58a36509386ac7") { "sherpa-onnx AAR checksum mismatch" }
+    }
+}
+tasks.configureEach {
+    if (name.startsWith("compile") || name.startsWith("merge") || name.startsWith("process")) dependsOn(downloadSherpaAar)
+}
+
 dependencies {
+    implementation(files(sherpaAar))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
