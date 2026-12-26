@@ -12,6 +12,8 @@ object AudioItemStatus {
     const val PARTIAL = "PARTIAL"
     const val INTERRUPTED = "INTERRUPTED"
     const val FAILED = "FAILED"
+    // Saved on device only; no cloud generation was attempted.
+    const val LOCAL_ONLY = "LOCAL_ONLY"
 
     fun afterGeneration(completedSegments: Int, totalSegments: Int, interrupted: Boolean = false): String {
         require(totalSegments > 0)

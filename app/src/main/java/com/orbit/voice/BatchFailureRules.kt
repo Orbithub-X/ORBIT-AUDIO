@@ -4,7 +4,8 @@ internal object BatchFailureRules {
     const val CONSECUTIVE_FAILURE_LIMIT = 3
 
     private val stopImmediately = setOf(
-        "MODEL_UNAVAILABLE", "AUTH_FAILED", "SERVICE_NOT_CONFIGURED", "NOT_FOUND"
+        "MODEL_UNAVAILABLE", "AUTH_FAILED", "SERVICE_NOT_CONFIGURED", "NOT_FOUND",
+        SensitiveArticleRules.CLOUD_BLOCKED_CODE
     )
     private val transientCodes = setOf(
         "RATE_LIMITED", "UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE"

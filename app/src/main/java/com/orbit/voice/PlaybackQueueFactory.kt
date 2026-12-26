@@ -17,7 +17,8 @@ data class PlaybackQueue(
  * files pass AudioFileStore validation. Original segment numbers are retained.
  */
 class PlaybackQueueFactory(
-    private val repository: AudioRepository
+    private val repository: AudioRepository,
+    private val isSensitive: (String) -> Boolean = { false }
 ) {
     suspend fun buildArticleQueue(
         articleId: String,
@@ -25,6 +26,7 @@ class PlaybackQueueFactory(
     ): PlaybackQueue? {
         require(startSegmentIndex > 0)
         val article = repository.getItem(articleId) ?: return null
+        val sensitive = isSensitive(articleId)
         val segments = repository.getSegments(articleId)
         val valid = ArrayList<Pair<AudioSegmentEntity, java.io.File>>()
         for (segment in segments.sortedBy { it.segmentIndex }) {
@@ -57,10 +59,14 @@ class PlaybackQueueFactory(
                 .setUri(Uri.fromFile(file))
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle(article.title)
-                        .setDisplayTitle(article.title)
-                        .setSubtitle(subtitle)
-                        .setDescription(segment.segmentSummary.ifBlank { subtitle })
+                        .setTitle(SensitiveArticleRules.notificationTitle(article.title, sensitive))
+                        .setDisplayTitle(SensitiveArticleRules.notificationTitle(article.title, sensitive))
+                        .setSubtitle(SensitiveArticleRules.notificationSubtitle(subtitle, sensitive))
+                        .setDescription(
+                            SensitiveArticleRules.notificationDescription(
+                                segment.segmentSummary.ifBlank { subtitle }, sensitive
+                            )
+                        )
                         .setArtworkUri(Uri.parse("android.resource://com.orbit.audio/drawable/ic_notification_large"))
                         .setArtist("Orbit Audio")
                         .setAlbumTitle("Orbit Audio")
@@ -71,7 +77,12 @@ class PlaybackQueueFactory(
         }
         val start = valid.indexOfFirst { it.first.segmentIndex >= startSegmentIndex }
             .takeIf { it >= 0 } ?: 0
-        return PlaybackQueue(article.id, article.title, mediaItems, start)
+        return PlaybackQueue(
+            article.id,
+            SensitiveArticleRules.notificationTitle(article.title, sensitive),
+            mediaItems,
+            start
+        )
     }
 
     suspend fun buildSegmentQueue(articleId: String, segmentIndex: Int): PlaybackQueue? =

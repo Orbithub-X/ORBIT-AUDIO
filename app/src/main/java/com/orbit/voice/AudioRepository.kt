@@ -35,7 +35,11 @@ class AudioRepository(
     suspend fun createItem(title: String, totalSegments: Int): AudioItemEntity =
         createItem(title, List(totalSegments) { "" })
 
-    suspend fun createItem(title: String, segmentTexts: List<String>): AudioItemEntity {
+    suspend fun createItem(
+        title: String,
+        segmentTexts: List<String>,
+        initialStatus: String = AudioItemStatus.GENERATING
+    ): AudioItemEntity {
         val totalSegments = segmentTexts.size
         require(totalSegments > 0) { "文章没有可生成的分段" }
         val now = System.currentTimeMillis()
@@ -45,7 +49,7 @@ class AudioRepository(
             title = cleanTitle,
             createdAt = now,
             updatedAt = now,
-            status = AudioItemStatus.GENERATING,
+            status = initialStatus,
             totalSegments = totalSegments,
             completedSegments = 0
         )
