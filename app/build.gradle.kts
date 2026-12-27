@@ -1,5 +1,5 @@
 import java.net.URI
-import MessageDigest
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
