@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -108,7 +111,36 @@ tasks.configureEach {
     }
 }
 
+val sherpaAar = layout.buildDirectory.file("sherpa/sherpa-onnx-static-link-onnxruntime-2.0.4.aar")
+val downloadSherpaAar by tasks.registering {
+    val output = sherpaAar.get().asFile
+    outputs.file(output)
+    doLast {
+        if (!output.isFile || output.length() == 0L) {
+            output.parentFile.mkdirs()
+            val url = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar").toURL()
+            url.openStream().use { input -> output.outputStream().use { input.copyTo(it) } }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        output.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        check(actual == "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087") { "sherpa-onnx AAR checksum mismatch" }
+    }
+}
+// mergeReleaseNativeLibs and mergeDebugNativeLibs extract jni libraries from
+// the downloaded sherpa-onnx AAR, so declare the dependency explicitly
+// instead of relying on the broad prefix rule below.
+tasks.matching { it.name == "mergeReleaseNativeLibs" || it.name == "mergeDebugNativeLibs" }
+    .configureEach { dependsOn(downloadSherpaAar) }
+tasks.configureEach {
+    if (name.startsWith("compile") || name.startsWith("merge") || name.startsWith("process")) dependsOn(downloadSherpaAar)
+}
+
 dependencies {
+    implementation(files(sherpaAar).builtBy(downloadSherpaAar))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")

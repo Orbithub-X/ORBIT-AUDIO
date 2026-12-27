@@ -20,3 +20,7 @@
 
 # Verified by the Release signing isolation workflow, which builds the
 # minified Release APK and runs apksigner verification in CI.
+
+-keep class com.orbit.voice.KokoroValidationActivity { *; }
+-keep class com.orbit.voice.KokoroValidationService { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
