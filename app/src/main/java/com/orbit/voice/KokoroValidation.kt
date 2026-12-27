@@ -1,12 +1,26 @@
 package com.orbit.voice
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -23,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,14 +46,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -88,7 +109,200 @@ object KokoroValidationRules {
 class KokoroValidationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { MaterialTheme { KokoroValidationScreen() } }
+    }
+}
+
+object KokoroValidationState {
+    val status = MutableStateFlow("模型下载完成后，开始朗读即可退出应用或锁屏。")
+    val paused = MutableStateFlow(false)
+    val running = MutableStateFlow(false)
+}
+
+// Playback lives in a mediaPlayback foreground service, not the Activity:
+// leaving the app or locking the screen must not cancel generation or audio.
+class KokoroValidationService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var track: AudioTrack? = null
+    private var generation = 0
+    private var focusRequest: AudioFocusRequest? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var pausedByFocus = false
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (!KokoroValidationState.paused.value) {
+                    pausedByFocus = true
+                    track?.pause()
+                    KokoroValidationState.paused.value = true
+                    KokoroValidationState.status.value = "音频焦点被占用，已暂停，音色不变。"
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
+                pausedByFocus = false
+                track?.play()
+                KokoroValidationState.paused.value = false
+                KokoroValidationState.status.value = "已恢复朗读，音色不变。"
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "私密朗读", NotificationManager.IMPORTANCE_LOW)
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_PAUSE_RESUME -> {
+                if (KokoroValidationState.paused.value) {
+                    pausedByFocus = false
+                    track?.play()
+                    KokoroValidationState.paused.value = false
+                    KokoroValidationState.status.value = "已继续，音色不变。"
+                } else {
+                    track?.pause()
+                    KokoroValidationState.paused.value = true
+                    KokoroValidationState.status.value = "已暂停。"
+                }
+            }
+            ACTION_STOP -> {
+                stopPlayback("已停止。")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            else -> startPlayback(intent?.getIntExtra(EXTRA_SID, 3) ?: 3)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, KokoroValidationActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, KokoroValidationService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("私密朗读")
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, "停止", stop)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    private fun startPlayback(sid: Int) {
+        val notice = notification("离线音色验证朗读中")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else startForeground(NOTIFICATION_ID, notice)
+
+        val audioManager = getSystemService(AudioManager::class.java)
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            )
+            .setOnAudioFocusChangeListener(focusListener)
+            .setWillPauseWhenDucked(true)
+            .build()
+        focusRequest = request
+        if (audioManager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            KokoroValidationState.status.value = "无法取得音频焦点，已停止。"
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        wakeLock?.release()
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OrbitAudio:KokoroValidation")
+            .apply { setReferenceCounted(false); acquire(20 * 60 * 1000L) }
+
+        stopCurrent()
+        val myGeneration = ++generation
+        KokoroValidationState.paused.value = false
+        KokoroValidationState.running.value = true
+        val dir = java.io.File(filesDir, "kokoro-v11-zh-int8")
+        job = scope.launch {
+            try {
+                playValidation(dir, sid, battery(), { battery() }, { t -> track = t; if (KokoroValidationState.paused.value) t.pause() }) {
+                    KokoroValidationState.status.value = it
+                }
+            } catch (e: Exception) {
+                if (myGeneration == generation && e !is kotlinx.coroutines.CancellationException) {
+                    KokoroValidationState.status.value = "朗读失败：${e.message}"
+                }
+            } finally {
+                if (myGeneration == generation) {
+                    KokoroValidationState.running.value = false
+                    KokoroValidationState.paused.value = false
+                    releaseFocusAndWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    private fun battery(): Int {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        return if (level >= 0 && scale > 0) level * 100 / scale else -1
+    }
+
+    private fun stopCurrent() {
+        job?.cancel()
+        runCatching { track?.pause(); track?.flush(); track?.release() }
+        track = null
+    }
+
+    private fun releaseFocusAndWakeLock() {
+        focusRequest?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+        focusRequest = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    private fun stopPlayback(message: String) {
+        generation++
+        stopCurrent()
+        releaseFocusAndWakeLock()
+        KokoroValidationState.running.value = false
+        KokoroValidationState.paused.value = false
+        KokoroValidationState.status.value = message
+    }
+
+    override fun onDestroy() {
+        stopCurrent()
+        releaseFocusAndWakeLock()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.orbit.voice.KOKORO_START"
+        const val ACTION_PAUSE_RESUME = "com.orbit.voice.KOKORO_PAUSE_RESUME"
+        const val ACTION_STOP = "com.orbit.voice.KOKORO_STOP"
+        const val EXTRA_SID = "sid"
+        private const val CHANNEL = "kokoro_validation"
+        private const val NOTIFICATION_ID = 116
     }
 }
 
@@ -100,14 +314,9 @@ private fun KokoroValidationScreen() {
     var status by remember { mutableStateOf("模型未下载。下载约 ${KokoroValidationRules.totalBytes / 1024 / 1024} MB，不含 GPL 数据。") }
     var sid by remember { mutableStateOf(3) }
     var job by remember { mutableStateOf<Job?>(null) }
-    var track by remember { mutableStateOf<AudioTrack?>(null) }
     var paused by remember { mutableStateOf(false) }
-    fun battery(): Int {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        return if (level >= 0 && scale > 0) level * 100 / scale else -1
-    }
+    LaunchedEffect(Unit) { KokoroValidationState.status.collect { status = it } }
+    LaunchedEffect(Unit) { KokoroValidationState.paused.collect { paused = it } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("离线音色验证", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
@@ -133,24 +342,27 @@ private fun KokoroValidationScreen() {
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = {
-            job?.cancel(); track?.release(); paused = false
-            job = scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        playValidation(dir, sid, battery(), { battery() }, { t -> track = t }) { status = it }
-                    }
-                }.onFailure { if (it !is kotlinx.coroutines.CancellationException) status = "朗读失败：${it.message}" }
-            }
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, KokoroValidationService::class.java)
+                    .setAction(KokoroValidationService.ACTION_START)
+                    .putExtra(KokoroValidationService.EXTRA_SID, sid),
+            )
+            status = "已启动后台朗读，可退出应用或锁屏。"
         }, modifier = Modifier.fillMaxWidth()) { Text("开始十分钟固定音色朗读") }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = {
-                if (paused) { track?.play(); paused = false; status = "已继续，音色不变。" }
-                else { track?.pause(); paused = true; status = "已暂停。" }
+                context.startService(
+                    Intent(context, KokoroValidationService::class.java)
+                        .setAction(KokoroValidationService.ACTION_PAUSE_RESUME)
+                )
             }, modifier = Modifier.weight(1f)) { Text(if (paused) "继续" else "暂停") }
             OutlinedButton(onClick = {
-                job?.cancel(); track?.pause(); track?.flush(); track?.release(); track = null
-                status = "已停止。"
+                context.startService(
+                    Intent(context, KokoroValidationService::class.java)
+                        .setAction(KokoroValidationService.ACTION_STOP)
+                )
             }, modifier = Modifier.weight(1f)) { Text("停止") }
         }
         Spacer(Modifier.height(12.dp))
