@@ -16,6 +16,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -118,6 +119,7 @@ class KokoroValidationActivity : ComponentActivity() {
 
 object KokoroValidationState {
     val status = MutableStateFlow("模型下载完成后，开始朗读即可退出应用或锁屏。")
+    val diagnostic = MutableStateFlow("诊断：尚未开始。")
     val paused = MutableStateFlow(false)
     val running = MutableStateFlow(false)
 }
@@ -241,12 +243,16 @@ class KokoroValidationService : Service() {
         val dir = java.io.File(filesDir, "kokoro-v11-zh-int8")
         job = scope.launch {
             try {
-                playValidation(dir, sid, battery(), { battery() }, { t -> track = t; if (KokoroValidationState.paused.value) t.pause() }) {
+                val am = getSystemService(AudioManager::class.java)
+                val vol = "媒体音量 ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+                playValidation(dir, sid, battery(), { battery() }, vol, { t -> track = t; if (KokoroValidationState.paused.value) t.pause() },
+                    { KokoroValidationState.diagnostic.value = it }) {
                     KokoroValidationState.status.value = it
                 }
             } catch (e: Exception) {
                 if (myGeneration == generation && e !is kotlinx.coroutines.CancellationException) {
                     KokoroValidationState.status.value = "朗读失败：${e.message}"
+                    KokoroValidationState.diagnostic.value = "诊断：失败 ${e.javaClass.simpleName}：${e.message}"
                 }
             } finally {
                 if (myGeneration == generation) {
@@ -317,19 +323,28 @@ private fun KokoroValidationScreen() {
     var paused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { KokoroValidationState.status.collect { status = it } }
     LaunchedEffect(Unit) { KokoroValidationState.paused.collect { paused = it } }
+    var diagnostic by remember { mutableStateOf(KokoroValidationState.diagnostic.value) }
+    LaunchedEffect(Unit) { KokoroValidationState.diagnostic.collect { diagnostic = it } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("离线音色验证", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text("Kokoro 中文 int8 隔离原型。固定 speaker id，虚构文本，下载后可飞行模式朗读。")
         Spacer(Modifier.height(12.dp))
         Text(status)
+        Spacer(Modifier.height(8.dp))
+        Text(diagnostic)
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = {
+            ToneGenerator(AudioManager.STREAM_MUSIC, 100).startTone(ToneGenerator.TONE_PROP_BEEP, 1000)
+            KokoroValidationState.diagnostic.value = "诊断：已播放 1 秒测试音。听不到请查媒体音量与输出设备。"
+        }, modifier = Modifier.fillMaxWidth()) { Text("播放测试音（查扬声器）") }
         Spacer(Modifier.height(12.dp))
         Button(onClick = {
             job = scope.launch {
-                status = "正在从镜像下载模型，请保持网络。"
-                runCatching { withContext(Dispatchers.IO) { downloadModel(dir) { status = it } } }
-                    .onSuccess { status = "模型下载并校验完成。可以开启飞行模式验证。" }
-                    .onFailure { status = "下载失败：${it.message}。可重试，已完成文件会跳过。" }
+                KokoroValidationState.status.value = "正在从镜像下载模型，请保持网络。"
+                runCatching { withContext(Dispatchers.IO) { downloadModel(dir) { KokoroValidationState.status.value = it } } }
+                    .onSuccess { KokoroValidationState.status.value = "模型下载并校验完成。可以开启飞行模式验证。" }
+                    .onFailure { KokoroValidationState.status.value = "下载失败：${it.message}。可重试，已完成文件会跳过。" }
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("下载模型（镜像优先）") }
         Spacer(Modifier.height(12.dp))
@@ -348,7 +363,7 @@ private fun KokoroValidationScreen() {
                     .setAction(KokoroValidationService.ACTION_START)
                     .putExtra(KokoroValidationService.EXTRA_SID, sid),
             )
-            status = "已启动后台朗读，可退出应用或锁屏。"
+            KokoroValidationState.status.value = "已启动后台朗读。先留在本页看诊断，确认有声再退出。"
         }, modifier = Modifier.fillMaxWidth()) { Text("开始十分钟固定音色朗读") }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
@@ -414,7 +429,9 @@ private fun playValidation(
     sid: Int,
     batteryStart: Int,
     batteryNow: () -> Int,
+    volumeInfo: String,
     onTrack: (AudioTrack) -> Unit,
+    diagnostic: (String) -> Unit,
     status: (String) -> Unit,
 ) {
     for (spec in KokoroValidationRules.modelFiles) {
@@ -422,6 +439,7 @@ private fun playValidation(
         check(f.isFile && f.length() == spec.size) { "模型不完整，请先下载" }
     }
     status("正在加载模型，固定 sid=$sid。")
+    diagnostic("诊断：加载模型中，$volumeInfo。")
     val loadStart = System.currentTimeMillis()
     val tts = OfflineTts(config = OfflineTtsConfig(
         model = OfflineTtsModelConfig(
@@ -430,28 +448,35 @@ private fun playValidation(
                 voices = File(dir, "voices.bin").path,
                 tokens = File(dir, "tokens.txt").path,
                 dataDir = "",
-                lexicon = File(dir, "lexicon-zh.txt").path + "," + File(dir, "lexicon-us-en.txt").path,
-                lang = "zh",
+                lexicon = File(dir, "lexicon-us-en.txt").path + "," + File(dir, "lexicon-zh.txt").path,
+                lang = "",
                 dictDir = File(dir, "dict").path,
             ),
             numThreads = 4,
-            debug = false,
+            debug = true,
             provider = "cpu",
         ),
-        ruleFsts = listOf("date-zh.fst", "number-zh.fst", "phone-zh.fst").joinToString(",") { File(dir, it).path },
+        ruleFsts = listOf("phone-zh.fst", "date-zh.fst", "number-zh.fst").joinToString(",") { File(dir, it).path },
         maxNumSentences = 1,
     ))
     val loadMs = System.currentTimeMillis() - loadStart
     val sampleRate = tts.sampleRate()
-    val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+    val numSpeakers = tts.numSpeakers()
+    diagnostic("诊断：模型加载 ${loadMs}ms，采样率 $sampleRate，音色数 $numSpeakers，sid=$sid，$volumeInfo。")
+    check(sampleRate > 0) { "模型采样率异常 $sampleRate" }
+    check(sid in 0 until numSpeakers) { "sid=$sid 超出音色数 $numSpeakers" }
+    val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
     val track = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setBufferSizeInBytes(maxOf(minBuffer, sampleRate * 4))
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(maxOf(minBuffer, sampleRate * 2))
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
+    check(track.state == AudioTrack.STATE_INITIALIZED) { "音频轨初始化失败 state=${track.state}" }
+    track.setVolume(1.0f)
     onTrack(track)
     track.play()
+    diagnostic("诊断：音频轨已播放 playState=${track.playState}，采样率 $sampleRate，音色数 $numSpeakers，$volumeInfo。正在生成第 1 句。")
     val sentences = KokoroValidationRules.sentences(KokoroValidationRules.fictionalText)
     var genMs = 0L
     var audioSec = 0.0
@@ -459,18 +484,30 @@ private fun playValidation(
     val started = System.currentTimeMillis()
     try {
         sentences.forEachIndexed { index, sentence ->
+            status("生成第 ${index + 1}/${sentences.size} 句中，首句可能较慢，请留在本页。")
             val t0 = System.currentTimeMillis()
             val audio = tts.generate(sentence, sid = sid, speed = 1.0f)
             val elapsed = System.currentTimeMillis() - t0
             if (firstMs < 0) firstMs = elapsed
             genMs += elapsed
             audioSec += audio.samples.size.toDouble() / audio.sampleRate
+            var peak = 0f
+            var sumSq = 0.0
+            for (v in audio.samples) { val a = kotlin.math.abs(v); if (a > peak) peak = a; sumSq += v.toDouble() * v }
+            val rms = if (audio.samples.isEmpty()) 0.0 else kotlin.math.sqrt(sumSq / audio.samples.size)
+            diagnostic("诊断：第 ${index + 1} 句生成 ${elapsed}ms，样本 ${audio.samples.size}，时长 ${"%.1f".format(audio.samples.size.toDouble() / audio.sampleRate)} 秒，峰值 ${"%.3f".format(peak)}，RMS ${"%.3f".format(rms)}，playState=${track.playState}，$volumeInfo。")
+            check(audio.samples.isNotEmpty()) { "第 ${index + 1} 句生成为空" }
+            check(peak > 0.001f) { "第 ${index + 1} 句生成为静音，峰值 $peak" }
+            val pcm = ShortArray(audio.samples.size) { i ->
+                (audio.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            }
             var offset = 0
-            while (offset < audio.samples.size) {
-                val written = track.write(audio.samples, offset, audio.samples.size - offset, AudioTrack.WRITE_BLOCKING)
-                check(written > 0) { "音频输出失败" }
+            while (offset < pcm.size) {
+                val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                check(written > 0) { "音频输出失败 written=$written playState=${track.playState}" }
                 offset += written
             }
+            diagnostic("诊断：第 ${index + 1} 句已写入音频轨 $offset 样本，播放头 ${track.playbackHeadPosition}，playState=${track.playState}。")
             val rtf = if (audioSec > 0) genMs / 1000.0 / audioSec else 0.0
             status("朗读中 sid=$sid 第 ${index + 1}/${sentences.size} 句。加载 ${loadMs}ms，首句生成 ${firstMs}ms，实时率 ${"%.2f".format(rtf)}，已运行 ${(System.currentTimeMillis() - started) / 1000} 秒，电量 $batteryStart% 到 ${batteryNow()}%。")
         }
