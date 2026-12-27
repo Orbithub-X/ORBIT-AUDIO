@@ -130,12 +130,17 @@ val downloadSherpaAar by tasks.registering {
         check(actual == "9f065fe6f2cab09fd48eaa580097293e077637ad53a5e89c5c58a36509386ac7") { "sherpa-onnx AAR checksum mismatch" }
     }
 }
+// mergeReleaseNativeLibs and mergeDebugNativeLibs extract jni libraries from
+// the downloaded sherpa-onnx AAR, so declare the dependency explicitly
+// instead of relying on the broad prefix rule below.
+tasks.matching { it.name == "mergeReleaseNativeLibs" || it.name == "mergeDebugNativeLibs" }
+    .configureEach { dependsOn(downloadSherpaAar) }
 tasks.configureEach {
     if (name.startsWith("compile") || name.startsWith("merge") || name.startsWith("process")) dependsOn(downloadSherpaAar)
 }
 
 dependencies {
-    implementation(files(sherpaAar))
+    implementation(files(sherpaAar).builtBy(downloadSherpaAar))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
